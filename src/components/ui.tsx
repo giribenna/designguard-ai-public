@@ -97,7 +97,7 @@ export const SeverityBadge = ({ s }: { s: Severity }) => <Badge className={sevSt
 export const verifyMeta: Record<Verification, { label: string; cls: string; help: string }> = {
   measured: { label: 'Measured', cls: 'bg-emerald-100 text-emerald-800 ring-emerald-300 dark:bg-emerald-950 dark:text-emerald-200 dark:ring-emerald-800', help: 'Calculated deterministically from the image pixels or file data.' },
   automated: { label: 'Automated test', cls: 'bg-emerald-100 text-emerald-800 ring-emerald-300 dark:bg-emerald-950 dark:text-emerald-200 dark:ring-emerald-800', help: 'Confirmed by an automated rule (axe-core) on the live page.' },
-  'visually-inferred': { label: 'AI suggestion', cls: 'bg-violet-100 text-violet-800 ring-violet-300 dark:bg-violet-950 dark:text-violet-200 dark:ring-violet-800', help: 'Inferred by AI from the image. Review before acting — not a confirmed violation.' },
+  estimated: { label: 'Automated estimate', cls: 'bg-sky-100 text-sky-900 ring-sky-300 dark:bg-sky-950 dark:text-sky-200 dark:ring-sky-800', help: 'Rule-based estimate from text and shapes detected in the image (no AI). Sizes and colours are approximate; confirm in your design file.' },
   'needs-manual-review': { label: 'Reviewer finding', cls: 'bg-amber-100 text-amber-900 ring-amber-300 dark:bg-amber-950 dark:text-amber-200 dark:ring-amber-800', help: 'Recorded by a reviewer during the manual guideline review.' },
 };
 export const VerificationBadge = ({ v }: { v: Verification }) => <span title={verifyMeta[v].help}><Badge className={verifyMeta[v].cls}>{verifyMeta[v].label}</Badge></span>;

@@ -26,9 +26,10 @@ Your work is saved in that browser on that computer. To share results, download 
 | Measured checks | Image resolution, viewport size, and dominant colours compared with your organisation's palette (any hex colours written in your colour rules). |
 | Guideline checklist | Every guideline in scope is listed. Mark each one **Pass**, **Issue found** or **Not applicable**. Issues open a form to log a finding with severity and a recommendation. |
 | Automatic text contrast scan | Every audit finds the lines of text on each screen, measures text and background colours and flags every line below WCAG 2.2 AA (4.5:1, or 3:1 for large text). Text over photos is measured against the worst part of the background too. Small text (under 12px) is flagged. Guidelines with measured issues are marked "Issue found" in the checklist automatically. Use **Re-run checks** on older audits. |
+| Automated layout estimates | Rule-based (no AI) checks on the text lines and shapes detected in each screen: button and icon targets under 24 × 24px (and under 44px on mobile), elements 2–6px off a shared left edge, uneven or off-grid vertical spacing, more than 7 text sizes, and near-identical surface colours. Shown as **Automated estimate** findings; they are suggestions and don't change the checklist. |
 | Contrast inspector | Click the text colour, then the background, and get the exact WCAG contrast ratio. Failing results can be added as findings. |
 | Guideline library | 43 built-in generic guidelines, plus your own collections: add rules by hand, paste text, or import PDF / DOCX / TXT documents. |
-| Comparison | Pixel-by-pixel difference, with changed areas boxed. Views: side by side (synced scroll and zoom), slider, overlay, difference. Classify each change as Improvement / Potential regression / Neutral / Requires review, add notes, comments and pinned annotations. |
+| Comparison | Pixel-by-pixel difference, with changed areas boxed. Rule-based element detection then describes what changed: elements that moved (and what pushed them), changed colour, size or text size, or were added or removed. Contrast and target-size changes are labelled as possible improvements or regressions using WCAG thresholds. Views: side by side (synced scroll and zoom), slider, overlay, difference. Classify each change as Improvement / Potential regression / Neutral / Requires review, add notes, comments and pinned annotations. |
 | Callouts view | A "what changed" board: the screen in the middle with numbered, colour-coded boxes, and a card for each change on the left and right (title, before, after, explanation) joined by leader lines. Draw extra boxes by hand (for example, something that should have changed but didn't). Classifications: Improvement, Neutral, Requires review, Needs decision, Potential regression, Missed. The same board is included in the PDF report as a landscape page, with numbers matching the written explanations. |
 | Reports | Separate PDF reports for audits and comparisons, downloaded to your computer. On devices that support it, **Share…** opens the system share menu (mail, Teams, etc.). |
 | History, projects, dashboard | Everything is searchable and organised by project. |
@@ -77,6 +78,12 @@ npm run build
 npm run preview
 ```
 
+To run the unit tests for the automated checks:
+
+```powershell
+npm test
+```
+
 `dist/` is a plain static website and can be hosted anywhere, or opened from any web server.
 
 ## How it's built
@@ -84,7 +91,7 @@ npm run preview
 - React 19 + TypeScript + Tailwind CSS v4, built with Vite. Relative paths (`base: './'`) and hash-based routing, so it runs from any sub-folder, including GitHub Pages.
 - **Storage:** IndexedDB in the browser (`src/lib/db.ts`, `src/lib/store.ts`).
 - **Offline:** a service worker is generated at build time with the exact list of built files (`sw-template.js` + the plugin in `vite.config.ts`). The whole app is cached on the first visit.
-- **Analysis:** WCAG contrast and CIE ΔE colour matching (`src/lib/color.ts`), pixel difference with connected change regions (`src/lib/pixels.ts`), audit and comparison pipelines (`src/lib/auditEngine.ts`, `src/lib/compareEngine.ts`).
+- **Analysis:** WCAG contrast and CIE ΔE colour matching (`src/lib/color.ts`), pixel difference with connected change regions (`src/lib/pixels.ts`), rule-based element detection (`src/lib/heuristics.ts`, `src/lib/heuristicFindings.ts`, tested in `tests/`), audit and comparison pipelines (`src/lib/auditEngine.ts`, `src/lib/compareEngine.ts`).
 - **Files:** pdf.js (PDF pages and text), mammoth (DOCX), jsPDF (reports).
 - **Icons:** `npm run icons` regenerates the PNG app icons from code (`scripts/make-icons.mjs`).
 
@@ -92,6 +99,7 @@ npm run preview
 
 - Pixel-sampled contrast can be affected by anti-aliasing, gradients or images behind text. Confirm with your design tokens.
 - The automatic text scan finds text by its shape, not by reading it. Very small or blurry exports, decorative lettering and text inside photos can be missed or mistaken; export screens at 1x or higher for the best results.
+- Automated estimates assume the export scale (1x, 2x, 3x) you choose for each screen. They can't tell whether an element is interactive or read the words in text.
 - Pixel comparison works best when both screens have the same size. Mark pairs whose viewport intentionally differs.
 - Guideline document import picks out rule-like lines (bullets, "must/should" statements). Use the review step to correct it. Scanned PDFs contain no text to import.
 - Clearing the browser's site data deletes your work. Settings → *Protect my data* asks the browser to keep it.

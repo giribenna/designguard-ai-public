@@ -55,7 +55,8 @@ export interface GuidelineCollection {
 }
 
 export type GuidelineMode = 'generic' | 'organisation' | 'both';
-export type Verification = 'measured' | 'automated' | 'visually-inferred' | 'needs-manual-review';
+/** 'estimated' = rule-based estimate from detected elements (no AI); 'measured' = computed directly from pixels. */
+export type Verification = 'measured' | 'estimated' | 'automated' | 'needs-manual-review';
 
 export interface Comment { id: string; text: string; at: number; author: string }
 
@@ -64,7 +65,7 @@ export interface Finding {
   source: 'generic' | 'organisation' | 'none'; guidelineId: string; guidelineName: string;
   screenFileId: string; region: Region | null; evidence: string; whyItMatters: string;
   recommendation: string; expectedOutcome: string; exampleBefore: string; exampleAfter: string;
-  confidence: 'low' | 'medium' | 'high'; verification: Verification; origin: 'deterministic' | 'ai' | 'axe' | 'manual';
+  confidence: 'low' | 'medium' | 'high'; verification: Verification; origin: 'deterministic' | 'axe' | 'manual';
   status: 'open' | 'resolved' | 'accepted'; comments: Comment[];
   measurement?: { fg: string; bg: string; ratio: number; required: number; estFontPx?: number };
 }
@@ -93,8 +94,11 @@ export interface CompareFinding {
   id: string; title: string; pairId: string; category: CompareCategory; classification: Classification;
   location: string; regionBefore: Region | null; regionAfter: Region | null; beforeState: string; afterState: string;
   observation: string; implication: string; considerations: string; confidence: 'low' | 'medium' | 'high';
-  origin: 'pixel-diff' | 'ai' | 'manual'; reviewStatus: 'open' | 'intentional' | 'flagged' | 'accepted'; note: string; comments: Comment[];
+  /** pixel-diff = changed area; heuristic = rule-based element change detection (no AI); manual = added by a reviewer. */
+  origin: 'pixel-diff' | 'heuristic' | 'manual'; reviewStatus: 'open' | 'intentional' | 'flagged' | 'accepted'; note: string; comments: Comment[];
 }
+
+export const originLabel: Record<CompareFinding['origin'], string> = { 'pixel-diff': 'Pixel difference (measured)', heuristic: 'Automated estimate (rule-based, no AI)', manual: 'Marked by reviewer' };
 
 export interface Annotation { id: string; pairId: string; side: 'before' | 'after'; x: number; y: number; text: string; at: number }
 

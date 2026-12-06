@@ -93,7 +93,7 @@ export default function AuditResults() {
               <Sel id="fs" label="Severity" value={f.sev} onChange={(sev) => setF({ ...f, sev })} opts={[['', 'All severities'], ...SEVERITIES.map((s) => [s, sevLabel[s]] as [string, string])]} />
               <Sel id="fc" label="Category" value={f.cat} onChange={(cat) => setF({ ...f, cat })} opts={[['', 'All categories'], ...AUDIT_CATEGORIES.map((c) => [c.id, c.label] as [string, string])]} />
               <Sel id="fsrc" label="Guideline source" value={f.src} onChange={(src) => setF({ ...f, src })} opts={[['', 'All sources'], ['generic', 'Generic'], ['organisation', 'Organisation-specific'], ['none', 'Not linked']]} />
-              <Sel id="fv" label="Verification" value={f.ver} onChange={(ver) => setF({ ...f, ver })} opts={[['', 'All verification'], ['measured', 'Measured'], ['needs-manual-review', 'Reviewer finding']]} />
+              <Sel id="fv" label="Verification" value={f.ver} onChange={(ver) => setF({ ...f, ver })} opts={[['', 'All verification'], ['measured', 'Measured'], ['estimated', 'Automated estimate'], ['needs-manual-review', 'Reviewer finding']]} />
               <Sel id="fst" label="Status" value={f.status} onChange={(status) => setF({ ...f, status })} opts={[['open-all', 'Any status'], ['open', 'Open'], ['resolved', 'Resolved'], ['accepted', 'Accepted / intentional']]} />
               <Sel id="fso" label="Sort by" value={f.sort} onChange={(sort) => setF({ ...f, sort })} opts={[['severity', 'Sort: severity'], ['category', 'Sort: category'], ['screen', 'Sort: screen'], ['title', 'Sort: title']]} />
             </div>
@@ -222,7 +222,7 @@ function FindingItem({ f, a, active, onSelect, onUpdate }: { f: Finding; a: Audi
             </div>
           )}
           {f.evidence && <div className="rounded bg-slate-50 p-2 text-xs whitespace-pre-wrap dark:bg-slate-800/60"><span className="font-semibold">Evidence: </span>{f.evidence}</div>}
-          <p className="muted text-xs">Confidence: {f.confidence} · Origin: {f.origin === 'manual' ? (f.verification === 'measured' ? 'Contrast inspector measurement' : 'Logged by reviewer') : 'Measured check'} · Suggestions never modify your uploaded design.</p>
+          <p className="muted text-xs">Confidence: {f.confidence} · Origin: {f.origin === 'manual' ? (f.verification === 'measured' ? 'Contrast inspector measurement' : 'Logged by reviewer') : f.verification === 'estimated' ? 'Automated estimate (rule-based, no AI) — confirm in your design file' : 'Measured check'} · Suggestions never modify your uploaded design.</p>
           <div className="flex flex-wrap gap-2">
             {f.status === 'open' ? <>
               <Button size="sm" onClick={() => onUpdate({ status: 'resolved' })}>Mark resolved</Button>

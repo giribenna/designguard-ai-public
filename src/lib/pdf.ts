@@ -2,7 +2,7 @@ import { jsPDF } from 'jspdf';
 import { CALLOUT, CLASS_ORDER, layoutCallouts, type Callout } from './callouts';
 import { loadImage } from './files';
 import { getState, saveReport } from './store';
-import { AUDIT_CATEGORIES, COMPARE_CATEGORIES, SEVERITIES, type Audit, type Comparison, type Region, type Report } from './types';
+import { AUDIT_CATEGORIES, COMPARE_CATEGORIES, SEVERITIES, originLabel, type Audit, type Comparison, type Region, type Report } from './types';
 import { fmtDate, uid } from './util';
 
 // jsPDF's built-in fonts are Latin-1 only; normalise typographic characters.
@@ -173,7 +173,7 @@ class Doc {
 }
 
 const catLabel = (c: string) => AUDIT_CATEGORIES.find((x) => x.id === c)?.label ?? COMPARE_CATEGORIES.find((x) => x.id === c)?.label ?? c;
-const verLabel: Record<string, string> = { measured: 'Measured', automated: 'Automated test (axe-core)', 'visually-inferred': 'AI suggestion (visually inferred)', 'needs-manual-review': 'Needs manual review' };
+const verLabel: Record<string, string> = { measured: 'Measured', automated: 'Automated test (axe-core)', estimated: 'Automated estimate (rule-based, approximate)', 'needs-manual-review': 'Needs manual review' };
 
 export async function auditPdf(a: Audit): Promise<Blob> {
   const s = getState();
@@ -279,9 +279,10 @@ export async function comparisonPdf(c: Comparison): Promise<Blob> {
     for (const f of fs) {
       d.ensure(70);
       d.h3(`${nums.get(f.id) ?? '-'}. ${f.title}${c.pairs.length > 1 ? `  (${pairName(f.pairId)})` : ''}`, CLS_RGB[f.classification]);
-      d.p(`${CALLOUT[f.classification].label} | ${catLabel(f.category)} | ${f.origin === 'manual' ? 'Marked by reviewer' : 'Pixel diff'} | Location: ${f.location} | Review: ${f.reviewStatus}`, { size: 8.5, color: [100, 116, 139] });
+      d.p(`${CALLOUT[f.classification].label} | ${catLabel(f.category)} | ${originLabel[f.origin]} | Location: ${f.location} | Review: ${f.reviewStatus}`, { size: 8.5, color: [100, 116, 139] });
       if (f.beforeState || f.afterState) { d.p(`Before: ${f.beforeState || '-'}`); d.p(`After: ${f.afterState || '-'}`); }
-      if (f.origin !== 'manual') d.p(`Measured: ${f.observation}`, { size: 8.5, color: [100, 116, 139] });
+      if (f.origin !== 'manual') d.p(`${f.origin === 'heuristic' ? 'Detected' : 'Measured'}: ${f.observation}`, { size: 8.5, color: [100, 116, 139] });
+      if (f.considerations && f.origin === 'heuristic') d.p(`To check: ${f.considerations}`, { size: 8.5, color: [100, 116, 139] });
       if (f.implication) d.p(`Possible impact: ${f.implication}`);
       if (f.note) d.p(`Explanation: ${f.note}`, { bold: true, color: [15, 23, 42] });
       for (const cm of f.comments) d.p(`Comment (${cm.author}, ${fmtDate(cm.at)}): ${cm.text}`, { size: 8.5, indent: 12 });

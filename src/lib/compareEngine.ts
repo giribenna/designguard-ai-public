@@ -2,7 +2,8 @@ import { pixelDiff } from './pixels';
 import { getState, notify, saveComparison } from './store';
 import type { Comparison, Region } from './types';
 import { uid } from './util';
-import type { ProgressStep, StepState } from './auditEngine';
+import { screenPixels, scaleNote, type ProgressStep, type StepState } from './auditEngine';
+import { comparisonHeuristicFindings } from './heuristicFindings';
 
 /** Describe where a change region sits on the screen, e.g. "Top left", "Middle". */
 function where(r: Region) {
@@ -14,16 +15,24 @@ function where(r: Region) {
 
 const MAX_REGIONS = 12;
 
+/** Share of region a covered by region b. */
+function overlap(a: Region, b: Region) {
+  const ix = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
+  const iy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  return (ix * iy) / (a.w * a.h || 1);
+}
+
 export async function runComparison(id: string, onProgress: (p: ProgressStep[]) => void) {
   let c = getState().comparisons.find((x) => x.id === id) as Comparison;
   const steps: ProgressStep[] = [
     { key: 'diff', label: 'Pixel difference analysis', state: 'pending' },
+    { key: 'elements', label: 'Detecting moved, recoloured, resized, added and removed elements', state: 'pending' },
     { key: 'done', label: 'Compiling results', state: 'pending' },
   ];
   const upd = (key: string, state: StepState, detail?: string) => { const s = steps.find((x) => x.key === key)!; s.state = state; if (detail !== undefined) s.detail = detail; onProgress(steps.map((x) => ({ ...x }))); };
   onProgress(steps);
   // Keep findings the user already reviewed by hand; regenerate measured ones.
-  c = { ...c, status: 'running', findings: c.findings.filter((f) => f.origin !== 'pixel-diff') };
+  c = { ...c, status: 'running', findings: c.findings.filter((f) => f.origin === 'manual') };
   await saveComparison(c);
 
   upd('diff', 'running');
@@ -52,6 +61,24 @@ export async function runComparison(id: string, onProgress: (p: ProgressStep[]) 
   }
   if (failed) upd('diff', 'failed', failed);
   else upd('diff', 'done', c.pairs.map((p) => `${p.diff?.percent.toFixed(1) ?? '?'}% changed`).join(', '));
+
+  upd('elements', 'running');
+  let elementCount = 0;
+  for (const p of c.pairs) {
+    if (!p.diff || p.diff.percent < 0.05) continue;
+    try {
+      const b = c.before.find((s) => s.fileId === p.beforeFileId)!, a = c.after.find((s) => s.fileId === p.afterFileId)!;
+      const A = await screenPixels(b.fileId, b.scale), B = await screenPixels(a.fileId, a.scale);
+      const note = b.scale === a.scale ? scaleNote(b.scale) : `Original: ${scaleNote(b.scale)} Updated: ${scaleNote(a.scale)}`;
+      const found = comparisonHeuristicFindings(p.id, A, B, note);
+      elementCount += found.length;
+      // A changed area that an element change already explains is dropped, so each change appears once in the callouts.
+      const explained = found.flatMap((f) => [f.regionBefore, f.regionAfter]).filter((r): r is Region => !!r);
+      c.findings = c.findings.filter((f) => f.pairId !== p.id || f.origin !== 'pixel-diff' || !f.regionBefore || !explained.some((r) => overlap(f.regionBefore!, r) > 0.5));
+      c.findings.push(...found);
+    } catch (e) { failed = failed || (e as Error).message; }
+  }
+  upd('elements', 'done', elementCount ? `${elementCount} element change(s) described` : 'No element-level changes recognised');
 
   upd('done', 'running');
   c.status = failed ? 'partial' : 'completed';

@@ -3,7 +3,7 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import * as D from './db';
 import { saveFile } from './store';
 import type { Screen, StoredFile } from './types';
-import { blobToBase64, uid } from './util';
+import { uid } from './util';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -114,15 +114,6 @@ export async function importDesignFiles(list: FileList | File[], onProgress?: (m
   return { files: out, errors };
 }
 
-export async function storeBase64Png(b64: string, name: string, origin: StoredFile['origin']) {
-  const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-  const blob = new Blob([bytes], { type: 'image/png' });
-  const { width, height } = await dims(blob);
-  const f: StoredFile = { id: uid('fil_'), name, mime: 'image/png', size: blob.size, width, height, blob, createdAt: Date.now(), origin };
-  await saveFile(f);
-  return f;
-}
-
 export function toScreen(f: StoredFile): Screen {
   // SVGs are rendered at a known scale, so their CSS size is exact.
   const scale = (f.svgScale ? Math.min(3, Math.max(1, Math.round(f.svgScale))) : f.width >= 2000 ? 2 : 1) as 1 | 2 | 3;
@@ -146,19 +137,6 @@ export async function loadImage(id: string): Promise<HTMLImageElement> {
   img.src = u;
   await img.decode();
   return img;
-}
-
-/** Downscale to ≤1568px on the long edge (Claude's recommended size) and encode for the API. */
-export async function toAIImage(id: string, name: string) {
-  const img = await loadImage(id);
-  const k = Math.min(1, 1568 / Math.max(img.naturalWidth, img.naturalHeight));
-  const w = Math.round(img.naturalWidth * k), h = Math.round(img.naturalHeight * k);
-  const c = document.createElement('canvas'); c.width = w; c.height = h;
-  c.getContext('2d')!.drawImage(img, 0, 0, w, h);
-  let blob = await new Promise<Blob>((r) => c.toBlob((b) => r(b!), 'image/png'));
-  let mediaType: 'image/png' | 'image/jpeg' = 'image/png';
-  if (blob.size > 3_500_000) { blob = await new Promise<Blob>((r) => c.toBlob((b) => r(b!), 'image/jpeg', 0.9)); mediaType = 'image/jpeg'; }
-  return { id, name, mediaType, dataBase64: await blobToBase64(blob), width: w, height: h };
 }
 
 /** Extract plain text from a guideline document (PDF, DOCX, TXT/MD) entirely in the browser. */

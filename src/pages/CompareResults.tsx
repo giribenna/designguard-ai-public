@@ -4,13 +4,13 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ScreenImage, useFileUrl, type Marker } from '../components/media';
 import { CalloutBoard } from '../components/CalloutBoard';
 import { ReportActions } from '../components/ShareReport';
-import { Alert, Badge, Button, Card, EmptyState, PageHeader, ProgressSteps, Spinner, Stat, Tabs, classMeta } from '../components/ui';
+import { Alert, Badge, Button, Card, EmptyState, PageHeader, ProgressSteps, Spinner, Stat, Tabs, classMeta, verifyMeta } from '../components/ui';
 import type { ProgressStep } from '../lib/auditEngine';
 import { CALLOUT, layoutCallouts } from '../lib/callouts';
 import { runComparison } from '../lib/compareEngine';
 import { diffMask } from '../lib/pixels';
 import { deleteComparison, getState, saveComparison, useStore } from '../lib/store';
-import { COMPARE_CATEGORIES, type Annotation, type Classification, type CompareFinding, type Comparison } from '../lib/types';
+import { COMPARE_CATEGORIES, originLabel, type Annotation, type Classification, type CompareFinding, type Comparison } from '../lib/types';
 import { cx, fmtDate, uid } from '../lib/util';
 import { AuditStatusBadge } from './AuditHome';
 
@@ -58,7 +58,7 @@ export default function CompareResults() {
       {!progress && n('requires-review') > 0 && <Alert kind="info" className="mb-6" title={`${n('requires-review')} change(s) to classify`}>Open each change below or in the Callouts view, give it a title and before/after text, and set its classification. Classifications are your judgement and appear in the report.</Alert>}
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
-        <Stat label="Changes detected" value={ai.length} sub="pixel comparison" />
+        <Stat label="Changes detected" value={ai.length} sub="pixel and element detection" />
         <Stat label="Potential improvements" value={n('improvement')} tone="text-green-700 dark:text-green-400" />
         <Stat label="Regressions / missed" value={n('potential-regression') + n('missed')} tone={n('potential-regression') + n('missed') ? 'text-red-700 dark:text-red-400' : undefined} />
         <Stat label="Neutral changes" value={n('neutral')} />
@@ -212,7 +212,7 @@ function CFItem({ f, n, active, onSelect, onUpdate, onDelete }: { f: CompareFind
       <button type="button" className="flex w-full items-start gap-2 p-3 text-left" aria-expanded={open} onClick={() => { setOpen(!open); onSelect(); }}>
         {open ? <ChevronDown className="mt-0.5 size-4 shrink-0" aria-hidden /> : <ChevronRight className="mt-0.5 size-4 shrink-0" aria-hidden />}
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap gap-1.5"><Badge className={classMeta[f.classification].cls}>{classMeta[f.classification].label}</Badge><Badge>{COMPARE_CATEGORIES.find((x) => x.id === f.category)?.label}</Badge>{f.reviewStatus !== 'open' && <Badge>{reviewLabel[f.reviewStatus]}</Badge>}<span className="muted text-xs">Confidence: {f.confidence}</span></div>
+          <div className="flex flex-wrap gap-1.5"><Badge className={classMeta[f.classification].cls}>{classMeta[f.classification].label}</Badge><Badge>{COMPARE_CATEGORIES.find((x) => x.id === f.category)?.label}</Badge>{f.origin === 'heuristic' && <span title="Rule-based change detection (no AI). Matches shapes, sizes and colours between the two images; it does not read text."><Badge className={verifyMeta.estimated.cls}>Automated estimate</Badge></span>}{f.reviewStatus !== 'open' && <Badge>{reviewLabel[f.reviewStatus]}</Badge>}<span className="muted text-xs">Confidence: {f.confidence}</span></div>
           <div className="mt-1 flex items-center gap-2 font-medium">{n && <span className="flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white" style={{ background: CALLOUT[f.classification].hex }}>{n}</span>}{f.title}</div>
           <div className="muted text-xs">{f.location}</div>
         </div>
@@ -220,7 +220,7 @@ function CFItem({ f, n, active, onSelect, onUpdate, onDelete }: { f: CompareFind
       {open && (
         <div className="space-y-3 border-t border-slate-200 p-3 text-sm dark:border-slate-700">
           <div><label htmlFor={`ti-${f.id}`} className="text-xs font-semibold">Title</label><input id={`ti-${f.id}`} className="input mt-1 py-1.5" defaultValue={f.title} onBlur={(e) => e.target.value.trim() && e.target.value !== f.title && onUpdate({ title: e.target.value.trim() })} /></div>
-          <div><div className="text-xs font-semibold">{f.origin === 'manual' ? 'Marked by reviewer' : 'Measured'}</div><p>{f.observation}</p></div>
+          <div><div className="text-xs font-semibold">{originLabel[f.origin]}</div><p>{f.observation}</p></div>
           <div className="grid gap-2 sm:grid-cols-2">
             <div><label htmlFor={`cls-${f.id}`} className="text-xs font-semibold">Classification</label><select id={`cls-${f.id}`} className="input mt-1 py-1.5" value={f.classification} onChange={(e) => onUpdate({ classification: e.target.value as Classification })}>{(Object.keys(classMeta) as Classification[]).map((k) => <option key={k} value={k}>{classMeta[k].label}</option>)}</select></div>
             <div><label htmlFor={`cat-${f.id}`} className="text-xs font-semibold">Category</label><select id={`cat-${f.id}`} className="input mt-1 py-1.5" value={f.category} onChange={(e) => onUpdate({ category: e.target.value as CompareFinding['category'] })}>{COMPARE_CATEGORIES.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}</select></div>

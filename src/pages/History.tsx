@@ -69,7 +69,7 @@ export function ComparisonHistory() {
                   <td className="py-2.5 pr-4">{projects.find((p) => p.id === c.projectId)?.name ?? '—'}</td>
                   <td className="py-2.5 pr-4">{c.before[0] ? <div className="flex items-center gap-2"><Thumb fileId={c.before[0].fileId} alt="" className="h-8 w-12 rounded" /><span className="max-w-32 truncate text-xs">{c.before[0].name}{c.before.length > 1 ? ` +${c.before.length - 1}` : ''}</span></div> : '—'}</td>
                   <td className="py-2.5 pr-4">{c.after[0] ? <div className="flex items-center gap-2"><Thumb fileId={c.after[0].fileId} alt="" className="h-8 w-12 rounded" /><span className="max-w-32 truncate text-xs">{c.after[0].name}{c.after.length > 1 ? ` +${c.after.length - 1}` : ''}</span></div> : '—'}</td>
-                  <td className="py-2.5 pr-4">{c.findings.filter((f) => f.origin === 'ai').length}</td>
+                  <td className="py-2.5 pr-4">{c.findings.length}</td>
                   <td className="py-2.5 pr-4"><AuditStatusBadge status={c.status} /></td><td className="muted py-2.5 pr-4 text-xs whitespace-nowrap">{fmtDate(c.createdAt)}</td>
                 </tr>
               ))}

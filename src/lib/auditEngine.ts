@@ -1,8 +1,11 @@
 import { HEX_RE, contrast, deltaE, hex, luminance, parseHex, type RGB } from './color';
 
+import * as D from './db';
 import { loadImage } from './files';
 import { dominantColours } from './pixels';
 import { scanScreenText } from './textScan';
+import { analyseScreen } from './heuristics';
+import { auditHeuristicFindings } from './heuristicFindings';
 import { allGuidelines, getState, notify, saveAudit } from './store';
 import type { Audit, CheckResult, Finding, Guideline } from './types';
 import { uid } from './util';
@@ -152,6 +155,35 @@ async function textContrastScan(a: Audit) {
   return { checks, findings };
 }
 
+/** Pixels for the rule-based element detection: long edge capped at 1400px; returns the analysis→CSS px factor too. */
+export async function screenPixels(fileId: string, scale: number) {
+  const img = await loadImage(fileId);
+  const k = Math.min(1, 1400 / Math.max(img.naturalWidth, img.naturalHeight));
+  const w = Math.max(1, Math.round(img.naturalWidth * k)), h = Math.max(1, Math.round(img.naturalHeight * k));
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);
+  ctx.drawImage(img, 0, 0, w, h);
+  return analyseScreen({ width: w, height: h, data: ctx.getImageData(0, 0, w, h).data }, { toCss: 1 / (k * scale) });
+}
+export const scaleNote = (scale: number) => `Sizes assume the ${scale}x export scale chosen when the screen was added.`;
+
+/** Rule-based layout checks (no AI): target size, alignment, spacing, type scale, near-identical colours. */
+async function layoutHeuristics(a: Audit) {
+  const checks: CheckResult[] = []; const findings: Finding[] = [];
+  for (const s of a.screens) {
+    try {
+      const m = await screenPixels(s.fileId, s.scale);
+      const mime = (await D.get('files', s.fileId))?.mime;
+      const r = auditHeuristicFindings({ fileId: s.fileId, width: s.width, height: s.height, mime }, m, scaleNote(s.scale), a.categories);
+      checks.push(...r.checks); findings.push(...r.findings);
+    } catch (e) {
+      checks.push({ id: uid('chk_'), kind: 'deterministic', name: 'Estimated · Element detection', screenFileId: s.fileId, passed: false, detail: `Could not analyse this screen: ${(e as Error).message}` });
+    }
+  }
+  return { checks, findings };
+}
+
 /** Checklist statuses a reviewer can give each guideline in scope. */
 export const COVERAGE = {
   'not-reviewed': 'Not reviewed',
@@ -168,6 +200,7 @@ export async function runAudit(auditId: string, onProgress: (p: ProgressStep[]) 
     { key: 'prep', label: 'Preparing screens', state: 'pending' },
     { key: 'det', label: 'Measured checks (resolution, viewport, brand palette)', state: 'pending' },
     { key: 'text', label: 'Scanning text for contrast and size (WCAG 1.4.3)', state: 'pending' },
+    { key: 'layout', label: 'Estimating target size, alignment, spacing and type scale', state: 'pending' },
     { key: 'list', label: 'Building the guideline review checklist', state: 'pending' },
   ];
   const upd = (key: string, state: StepState, detail?: string) => { const s = steps.find((x) => x.key === key)!; s.state = state; if (detail !== undefined) s.detail = detail; onProgress(steps.map((x) => ({ ...x }))); };
@@ -199,9 +232,17 @@ export async function runAudit(auditId: string, onProgress: (p: ProgressStep[]) 
     upd('text', 'done', n ? `${n} issue(s) found` : 'No text issues detected');
   } catch (e) { failed = failed || (e as Error).message; upd('text', 'failed', (e as Error).message); }
 
+  upd('layout', 'running');
+  try {
+    const lh = await layoutHeuristics(a);
+    a.checks.push(...lh.checks); a.findings.push(...lh.findings);
+    upd('layout', 'done', lh.findings.length ? `${lh.findings.length} estimate(s) to review` : 'Nothing flagged');
+  } catch (e) { failed = failed || (e as Error).message; upd('layout', 'failed', (e as Error).message); }
+
   upd('list', 'running');
   // Guidelines with measured issues are marked "Issue found" automatically (unless a reviewer marked them N/A).
-  const issues = new Set(a.findings.filter((f) => f.status === 'open').map((f) => f.guidelineId));
+  // Automated estimates are only suggestions, so they don't change the checklist.
+  const issues = new Set(a.findings.filter((f) => f.status === 'open' && f.verification !== 'estimated').map((f) => f.guidelineId));
   a.coverage = guidelines.map((g) => {
     const p = prev.get(g.id) ?? 'not-reviewed';
     return { guidelineId: g.id, status: issues.has(g.id) && p !== 'not-applicable' ? 'issue-found' : p };

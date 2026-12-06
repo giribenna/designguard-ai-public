@@ -76,7 +76,7 @@ export default function Dashboard() {
             <ul className="divide-y divide-slate-200 dark:divide-slate-800">
               {s.comparisons.filter((c) => c.status !== 'draft').slice(0, 5).map((c) => (
                 <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
-                  <div className="min-w-0"><Link to={`/compare/${c.id}`} className="font-medium hover:underline">{c.name}</Link><div className="muted text-xs">{projName(c.projectId)} · {c.pairs.length} pair(s) · {c.findings.filter((f) => f.origin === 'ai').length} changes</div></div>
+                  <div className="min-w-0"><Link to={`/compare/${c.id}`} className="font-medium hover:underline">{c.name}</Link><div className="muted text-xs">{projName(c.projectId)} · {c.pairs.length} pair(s) · {c.findings.length} changes</div></div>
                   <div className="flex items-center gap-3"><AuditStatusBadge status={c.status} /><span className="muted text-xs">{fmtRel(c.updatedAt)}</span></div>
                 </li>
               ))}
