@@ -2,9 +2,11 @@ import { ChevronDown, ChevronRight, MapPin, RotateCcw, Trash2 } from 'lucide-rea
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ScreenImage, useFileUrl, type Marker } from '../components/media';
+import { CalloutBoard } from '../components/CalloutBoard';
 import { ReportActions } from '../components/ShareReport';
 import { Alert, Badge, Button, Card, EmptyState, PageHeader, ProgressSteps, Spinner, Stat, Tabs, classMeta } from '../components/ui';
 import type { ProgressStep } from '../lib/auditEngine';
+import { CALLOUT, layoutCallouts } from '../lib/callouts';
 import { runComparison } from '../lib/compareEngine';
 import { diffMask } from '../lib/pixels';
 import { deleteComparison, getState, saveComparison, useStore } from '../lib/store';
@@ -12,7 +14,8 @@ import { COMPARE_CATEGORIES, type Annotation, type Classification, type CompareF
 import { cx, fmtDate, uid } from '../lib/util';
 import { AuditStatusBadge } from './AuditHome';
 
-type View = 'side' | 'slider' | 'overlay' | 'diff';
+type View = 'side' | 'slider' | 'overlay' | 'diff' | 'callouts';
+const TONE: Record<Classification, string> = { improvement: 'border-green-600', neutral: 'border-blue-600', 'requires-review': 'border-amber-500', 'needs-decision': 'border-violet-600', 'potential-regression': 'border-red-600', missed: 'border-pink-600' };
 const reviewLabel = { open: 'Open', intentional: 'Intentional', flagged: 'Flagged for review', accepted: 'Accepted' } as const;
 
 export default function CompareResults() {
@@ -52,25 +55,28 @@ export default function CompareResults() {
         </>} />
       {progress && <Card className="mb-6" title="Comparing screens"><ProgressSteps steps={progress} /></Card>}
       {c.status === 'partial' && !progress && c.aiError && <Alert kind="warning" className="mb-6" title="Some pairs could not be compared">{c.aiError}</Alert>}
-      {!progress && n('requires-review') > 0 && <Alert kind="info" className="mb-6" title={`${n('requires-review')} change(s) to classify`}>Open each change below, look at it in the views above, and set its classification. Classifications are your judgement and appear in the report.</Alert>}
+      {!progress && n('requires-review') > 0 && <Alert kind="info" className="mb-6" title={`${n('requires-review')} change(s) to classify`}>Open each change below or in the Callouts view, give it a title and before/after text, and set its classification. Classifications are your judgement and appear in the report.</Alert>}
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
         <Stat label="Changes detected" value={ai.length} sub="pixel comparison" />
         <Stat label="Potential improvements" value={n('improvement')} tone="text-green-700 dark:text-green-400" />
-        <Stat label="Potential regressions" value={n('potential-regression')} tone={n('potential-regression') ? 'text-red-700 dark:text-red-400' : undefined} />
+        <Stat label="Regressions / missed" value={n('potential-regression') + n('missed')} tone={n('potential-regression') + n('missed') ? 'text-red-700 dark:text-red-400' : undefined} />
         <Stat label="Neutral changes" value={n('neutral')} />
-        <Stat label="Not yet classified" value={n('requires-review')} tone="text-amber-700 dark:text-amber-400" />
+        <Stat label="Review / decide" value={n('requires-review') + n('needs-decision')} tone="text-amber-700 dark:text-amber-400" />
         <Stat label="Pixels changed" value={pair?.diff ? `${pair.diff.percent.toFixed(1)}%` : '—'} sub="selected pair, measured" />
       </div>
 
       <Card className="mt-6" bodyClass="p-3" title={<div className="flex flex-wrap items-center gap-3">
-        <Tabs label="Comparison view" value={view} onChange={setView} items={[{ id: 'side', label: 'Side by side' }, { id: 'slider', label: 'Slider' }, { id: 'overlay', label: 'Overlay' }, { id: 'diff', label: 'Difference' }]} />
+        <Tabs label="Comparison view" value={view} onChange={setView} items={[{ id: 'side', label: 'Side by side' }, { id: 'slider', label: 'Slider' }, { id: 'overlay', label: 'Overlay' }, { id: 'diff', label: 'Difference' }, { id: 'callouts', label: 'Callouts' }]} />
         {c.pairs.length > 1 && <select aria-label="Screen pair" className="input w-auto py-1.5 text-sm" value={pairIdx} onChange={(e) => setPairIdx(Number(e.target.value))}>{c.pairs.map((p, i) => <option key={p.id} value={i}>{c.before.find((s) => s.fileId === p.beforeFileId)?.name} → {c.after.find((s) => s.fileId === p.afterFileId)?.name}</option>)}</select>}
       </div>} actions={view === 'side' ? <Button size="sm" variant={annotate ? 'violet' : 'secondary'} onClick={() => setAnnotate(!annotate)} aria-pressed={annotate}><MapPin className="size-3" aria-hidden />{annotate ? 'Click image to annotate' : 'Annotate'}</Button> : undefined}>
         {pair && (pair.viewportDiffers || (pair.diff && !pair.diff.comparable)) && <Alert kind="info" className="mb-3">{pair.viewportDiffers ? 'You marked this pair as intentionally different in viewport/layout. ' : ''}{pair.diff?.sizeNote}</Alert>}
         {pair && view === 'side' && <SideBySide c={c} pairId={pair.id} selected={selected} annotate={annotate} onSelect={setSelected} onAnnotate={(an) => { save({ annotations: [...getState().comparisons.find((x) => x.id === c.id)!.annotations, an] }); }} />}
         {pair && view === 'slider' && <SliderView before={pair.beforeFileId} after={pair.afterFileId} />}
         {pair && view === 'overlay' && <OverlayView before={pair.beforeFileId} after={pair.afterFileId} />}
+        {pair && view === 'callouts' && <CalloutBoard c={c} pairId={pair.id} selected={selected} onSelect={setSelected} onUpdate={updFinding}
+          onAdd={(f) => save({ findings: [...getState().comparisons.find((x) => x.id === c.id)!.findings, f] })}
+          onDelete={(fid) => save({ findings: getState().comparisons.find((x) => x.id === c.id)!.findings.filter((f) => f.id !== fid) })} />}
         {pair && view === 'diff' && <DiffView before={pair.beforeFileId} after={pair.afterFileId} percent={pair.diff?.percent} regions={pair.diff?.regions ?? []} />}
       </Card>
 
@@ -79,7 +85,7 @@ export default function CompareResults() {
           <select aria-label="Filter by classification" className="input w-auto py-1 text-xs" value={cls} onChange={(e) => setCls(e.target.value as Classification | '')}><option value="">All classifications</option>{(Object.keys(classMeta) as Classification[]).map((k) => <option key={k} value={k}>{classMeta[k].label}</option>)}</select>
           <select aria-label="Filter by review status" className="input w-auto py-1 text-xs" value={rev} onChange={(e) => setRev(e.target.value)}><option value="">Any review status</option>{Object.entries(reviewLabel).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
         </div>}>
-          <FindingGroups c={c} pairId={pair?.id} cls={cls} rev={rev} selected={selected} onSelect={(fid) => { setSelected(fid); setView('side'); }} onUpdate={updFinding} />
+          <FindingGroups c={c} pairId={pair?.id} cls={cls} rev={rev} selected={selected} onSelect={(fid) => { setSelected(fid); if (view !== 'callouts') setView('side'); }} onUpdate={updFinding} onDelete={(fid) => save({ findings: getState().comparisons.find((x) => x.id === c.id)!.findings.filter((f) => f.id !== fid) })} />
         </Card>
         <Card title={`Annotations (${c.annotations.length})`}>
           {c.annotations.length === 0 ? <p className="muted text-sm">Use <strong>Annotate</strong> in the side-by-side view and click on a design to pin a note.</p> : (
@@ -101,9 +107,8 @@ function SideBySide({ c, pairId, selected, annotate, onSelect, onAnnotate }: { c
   const [text, setText] = useState('');
   const left = useRef<HTMLDivElement>(null), right = useRef<HTMLDivElement>(null);
   const sync = (from: HTMLDivElement | null, to: HTMLDivElement | null) => { if (from && to) { to.scrollTop = from.scrollTop; to.scrollLeft = from.scrollLeft; } };
-  const fs = c.findings.filter((f) => f.pairId === pairId);
   const anns = c.annotations.filter((a) => a.pairId === pairId);
-  const mk = (side: 'before' | 'after'): Marker[] => fs.filter((f) => (side === 'before' ? f.regionBefore : f.regionAfter)).map((f) => ({ id: f.id, region: (side === 'before' ? f.regionBefore : f.regionAfter)!, label: f.title, active: f.id === selected, tone: f.classification === 'potential-regression' ? 'border-red-600' : f.classification === 'improvement' ? 'border-green-600' : 'border-amber-500' }));
+  const mk = (side: 'before' | 'after'): Marker[] => layoutCallouts(c.findings, pairId, side).filter((it) => it.region).map((it) => ({ id: it.f.id, region: it.region!, label: it.f.title, active: it.f.id === selected, tone: TONE[it.f.classification] }));
   const pane = (side: 'before' | 'after', ref: React.RefObject<HTMLDivElement | null>, other: React.RefObject<HTMLDivElement | null>) => (
     <div>
       <div className="mb-1 text-xs font-semibold tracking-wide uppercase">{side === 'before' ? 'Before' : 'After'}</div>
@@ -182,20 +187,21 @@ function DiffView({ before, after, percent, regions }: { before: string; after: 
   );
 }
 
-function FindingGroups({ c, pairId, cls, rev, selected, onSelect, onUpdate }: { c: Comparison; pairId?: string; cls: string; rev: string; selected: string | null; onSelect: (id: string) => void; onUpdate: (id: string, p: Partial<CompareFinding>) => void }) {
+function FindingGroups({ c, pairId, cls, rev, selected, onSelect, onUpdate, onDelete }: { c: Comparison; pairId?: string; cls: string; rev: string; selected: string | null; onSelect: (id: string) => void; onUpdate: (id: string, p: Partial<CompareFinding>) => void; onDelete: (id: string) => void }) {
+  const nums = useMemo(() => new Map(c.pairs.flatMap((p) => layoutCallouts(c.findings, p.id).map((it) => [it.f.id, it.n] as const))), [c]);
   const list = useMemo(() => c.findings.filter((f) => (!pairId || f.pairId === pairId) && (!cls || f.classification === cls) && (!rev || f.reviewStatus === rev)), [c, pairId, cls, rev]);
   if (!list.length) return <p className="muted py-6 text-center text-sm">{c.findings.length ? 'No findings match these filters for this pair.' : 'No findings yet.'}</p>;
   return (
     <div className="space-y-5">
       {COMPARE_CATEGORIES.map((cat) => {
         const fs = list.filter((f) => f.category === cat.id); if (!fs.length) return null;
-        return <section key={cat.id}><h3 className="mb-2 text-sm font-semibold">{cat.label} <span className="muted font-normal">({fs.length})</span></h3><ul className="space-y-2">{fs.map((f) => <CFItem key={f.id} f={f} active={selected === f.id} onSelect={() => onSelect(f.id)} onUpdate={(p) => onUpdate(f.id, p)} />)}</ul></section>;
+        return <section key={cat.id}><h3 className="mb-2 text-sm font-semibold">{cat.label} <span className="muted font-normal">({fs.length})</span></h3><ul className="space-y-2">{fs.map((f) => <CFItem key={f.id} f={f} n={nums.get(f.id)} active={selected === f.id} onSelect={() => onSelect(f.id)} onUpdate={(p) => onUpdate(f.id, p)} onDelete={() => { if (confirm(`Delete “${f.title}”?`)) onDelete(f.id); }} />)}</ul></section>;
       })}
     </div>
   );
 }
 
-function CFItem({ f, active, onSelect, onUpdate }: { f: CompareFinding; active: boolean; onSelect: () => void; onUpdate: (p: Partial<CompareFinding>) => void }) {
+function CFItem({ f, n, active, onSelect, onUpdate, onDelete }: { f: CompareFinding; n?: number; active: boolean; onSelect: () => void; onUpdate: (p: Partial<CompareFinding>) => void; onDelete: () => void }) {
   const [open, setOpen] = useState(false);
   const [comment, setComment] = useState('');
   const [note, setNote] = useState(f.note);
@@ -207,13 +213,14 @@ function CFItem({ f, active, onSelect, onUpdate }: { f: CompareFinding; active: 
         {open ? <ChevronDown className="mt-0.5 size-4 shrink-0" aria-hidden /> : <ChevronRight className="mt-0.5 size-4 shrink-0" aria-hidden />}
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap gap-1.5"><Badge className={classMeta[f.classification].cls}>{classMeta[f.classification].label}</Badge><Badge>{COMPARE_CATEGORIES.find((x) => x.id === f.category)?.label}</Badge>{f.reviewStatus !== 'open' && <Badge>{reviewLabel[f.reviewStatus]}</Badge>}<span className="muted text-xs">Confidence: {f.confidence}</span></div>
-          <div className="mt-1 font-medium">{f.title}</div>
+          <div className="mt-1 flex items-center gap-2 font-medium">{n && <span className="flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white" style={{ background: CALLOUT[f.classification].hex }}>{n}</span>}{f.title}</div>
           <div className="muted text-xs">{f.location}</div>
         </div>
       </button>
       {open && (
         <div className="space-y-3 border-t border-slate-200 p-3 text-sm dark:border-slate-700">
-          <div><div className="text-xs font-semibold">Measured</div><p>{f.observation}</p></div>
+          <div><label htmlFor={`ti-${f.id}`} className="text-xs font-semibold">Title</label><input id={`ti-${f.id}`} className="input mt-1 py-1.5" defaultValue={f.title} onBlur={(e) => e.target.value.trim() && e.target.value !== f.title && onUpdate({ title: e.target.value.trim() })} /></div>
+          <div><div className="text-xs font-semibold">{f.origin === 'manual' ? 'Marked by reviewer' : 'Measured'}</div><p>{f.observation}</p></div>
           <div className="grid gap-2 sm:grid-cols-2">
             <div><label htmlFor={`cls-${f.id}`} className="text-xs font-semibold">Classification</label><select id={`cls-${f.id}`} className="input mt-1 py-1.5" value={f.classification} onChange={(e) => onUpdate({ classification: e.target.value as Classification })}>{(Object.keys(classMeta) as Classification[]).map((k) => <option key={k} value={k}>{classMeta[k].label}</option>)}</select></div>
             <div><label htmlFor={`cat-${f.id}`} className="text-xs font-semibold">Category</label><select id={`cat-${f.id}`} className="input mt-1 py-1.5" value={f.category} onChange={(e) => onUpdate({ category: e.target.value as CompareFinding['category'] })}>{COMPARE_CATEGORIES.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}</select></div>
@@ -223,9 +230,10 @@ function CFItem({ f, active, onSelect, onUpdate }: { f: CompareFinding; active: 
           <div><label htmlFor={`imp-${f.id}`} className="text-xs font-semibold">Possible impact</label><textarea id={`imp-${f.id}`} className="input mt-1" rows={2} defaultValue={f.implication} placeholder="What effect might this change have on users?" onBlur={(e) => e.target.value !== f.implication && onUpdate({ implication: e.target.value })} /></div>
           {f.considerations && <p className="muted text-xs">{f.considerations}</p>}
           <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="ghost" className="text-red-700 dark:text-red-400" onClick={onDelete}><Trash2 className="size-3" aria-hidden />Delete</Button>
             {(['intentional', 'flagged', 'accepted'] as const).map((st) => <Button key={st} size="sm" variant={f.reviewStatus === st ? 'violet' : 'secondary'} aria-pressed={f.reviewStatus === st} onClick={() => onUpdate({ reviewStatus: f.reviewStatus === st ? 'open' : st })}>{st === 'intentional' ? 'Mark intentional' : st === 'flagged' ? 'Flag for review' : 'Accept'}</Button>)}
           </div>
-          <div><label htmlFor={`note-${f.id}`} className="text-xs font-semibold">Design decision note</label>
+          <div><label htmlFor={`note-${f.id}`} className="text-xs font-semibold">Explanation</label>
             <textarea id={`note-${f.id}`} className="input mt-1" rows={2} value={note} onChange={(e) => setNote(e.target.value)} onBlur={() => note !== f.note && onUpdate({ note })} placeholder="Why was this change made?" /></div>
           <div>
             <div className="text-xs font-semibold">Comments</div>

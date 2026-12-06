@@ -105,8 +105,10 @@ export const VerificationBadge = ({ v }: { v: Verification }) => <span title={ve
 export const classMeta: Record<Classification, { label: string; cls: string }> = {
   improvement: { label: 'Improvement', cls: 'bg-green-100 text-green-800 ring-green-300 dark:bg-green-950 dark:text-green-200 dark:ring-green-800' },
   'potential-regression': { label: 'Potential regression', cls: 'bg-red-100 text-red-800 ring-red-300 dark:bg-red-950 dark:text-red-200 dark:ring-red-800' },
-  neutral: { label: 'Neutral change', cls: 'bg-slate-100 text-slate-700 ring-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-600' },
+  neutral: { label: 'Neutral change', cls: 'bg-blue-100 text-blue-800 ring-blue-300 dark:bg-blue-950 dark:text-blue-200 dark:ring-blue-800' },
   'requires-review': { label: 'Requires review', cls: 'bg-amber-100 text-amber-900 ring-amber-300 dark:bg-amber-950 dark:text-amber-200 dark:ring-amber-800' },
+  'needs-decision': { label: 'Needs decision', cls: 'bg-violet-100 text-violet-800 ring-violet-300 dark:bg-violet-950 dark:text-violet-200 dark:ring-violet-800' },
+  missed: { label: 'Missed', cls: 'bg-pink-100 text-pink-800 ring-pink-300 dark:bg-pink-950 dark:text-pink-200 dark:ring-pink-800' },
 };
 
 export function Modal({ open, onClose, title, children, footer, size = 'md' }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode; size?: 'md' | 'lg' }) {

@@ -40,7 +40,7 @@ export async function runComparison(id: string, onProgress: (p: ProgressStep[]) 
       }
       const regions = p.diff.regions.slice(0, MAX_REGIONS);
       regions.forEach((r, i) => c.findings.push({
-        ...base, id: uid('cf_'), title: `Change ${i + 1} on “${b.name}” — ${where(r).toLowerCase()}`, classification: 'requires-review', location: where(r),
+        ...base, id: uid('cf_'), title: `Changed area — ${where(r).toLowerCase()}`, classification: 'requires-review', location: where(r),
         regionBefore: r, regionAfter: p.diff!.comparable ? r : null,
         observation: `A changed area covering about ${(r.w * r.h * 100).toFixed(1)}% of the screen (${Math.round(r.w * 100)}% wide × ${Math.round(r.h * 100)}% tall).${p.diff!.sizeNote ? ' ' + p.diff!.sizeNote : ''}`,
         implication: '', considerations: 'Look at this area in the side-by-side or slider view, then classify the change and record why it was made.',

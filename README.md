@@ -28,6 +28,7 @@ Your work is saved in that browser on that computer. To share results, download 
 | Contrast inspector | Click the text colour, then the background, and get the exact WCAG contrast ratio. Failing results can be added as findings. |
 | Guideline library | 43 built-in generic guidelines, plus your own collections: add rules by hand, paste text, or import PDF / DOCX / TXT documents. |
 | Comparison | Pixel-by-pixel difference, with changed areas boxed. Views: side by side (synced scroll and zoom), slider, overlay, difference. Classify each change as Improvement / Potential regression / Neutral / Requires review, add notes, comments and pinned annotations. |
+| Callouts view | A "what changed" board: the screen in the middle with numbered, colour-coded boxes, and a card for each change on the left and right (title, before, after, explanation) joined by leader lines. Draw extra boxes by hand (for example, something that should have changed but didn't). Classifications: Improvement, Neutral, Requires review, Needs decision, Potential regression, Missed. The same board is included in the PDF report as a landscape page, with numbers matching the written explanations. |
 | Reports | Separate PDF reports for audits and comparisons, downloaded to your computer. On devices that support it, **Share…** opens the system share menu (mail, Teams, etc.). |
 | History, projects, dashboard | Everything is searchable and organised by project. |
 

@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf';
+import { CALLOUT, CLASS_ORDER, layoutCallouts, type Callout } from './callouts';
 import { loadImage } from './files';
 import { getState, saveReport } from './store';
 import { AUDIT_CATEGORIES, COMPARE_CATEGORIES, SEVERITIES, type Audit, type Comparison, type Region, type Report } from './types';
@@ -9,7 +10,8 @@ const MAP: Record<string, string> = { '“': '"', '”': '"', '‘': "'", '’':
 const t = (s: string) => String(s ?? '').replace(/ΔE|[“”‘’–—…≥≤×→✓•›Δ]/g, (c) => MAP[c] ?? '').replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF]/g, '');
 
 const SEV_RGB: Record<string, [number, number, number]> = { critical: [185, 28, 28], high: [194, 65, 12], medium: [180, 83, 9], low: [3, 105, 161], info: [71, 85, 105] };
-const CLS_RGB: Record<string, [number, number, number]> = { improvement: [21, 128, 61], 'potential-regression': [185, 28, 28], neutral: [71, 85, 105], 'requires-review': [180, 83, 9] };
+const CLS_RGB = Object.fromEntries(CLASS_ORDER.map((k) => [k, CALLOUT[k].rgb])) as Record<string, [number, number, number]>;
+const tint = (c: [number, number, number], a = 0.88): [number, number, number] => c.map((v) => Math.round(v + (255 - v) * a)) as [number, number, number];
 
 class Doc {
   pdf = new jsPDF({ unit: 'pt', format: 'a4' });
@@ -69,12 +71,103 @@ class Doc {
     if (!noAdvance) this.y = top + h + 10;
     return h + (label ? 14 : 0);
   }
+  /** Landscape "what changed" board: the updated screen with numbered boxes, explanation cards on both sides and leader lines. */
+  async calloutBoard(c: Comparison, pairId: string) {
+    const pair = c.pairs.find((p) => p.id === pairId)!;
+    const pinned = layoutCallouts(c.findings, pairId, 'after').filter((i) => i.region);
+    if (!pinned.length) return false;
+    const img = await loadImage(pair.afterFileId).catch(() => null);
+    if (!img) return false;
+    const scale = Math.min(1, 1600 / img.naturalWidth);
+    const cv = document.createElement('canvas'); cv.width = Math.round(img.naturalWidth * scale); cv.height = Math.round(img.naturalHeight * scale);
+    const cx2 = cv.getContext('2d')!; cx2.fillStyle = '#fff'; cx2.fillRect(0, 0, cv.width, cv.height); cx2.drawImage(img, 0, 0, cv.width, cv.height);
+    const data = cv.toDataURL('image/jpeg', 0.85);
+    const PER_PAGE = 10, pages = Math.ceil(pinned.length / PER_PAGE);
+    const bName = c.before.find((s) => s.fileId === pair.beforeFileId)?.name ?? 'Before', aName = c.after.find((s) => s.fileId === pair.afterFileId)?.name ?? 'After';
+    for (let pg = 0; pg < pages; pg++) {
+      const chunk = pinned.slice(pg * PER_PAGE, (pg + 1) * PER_PAGE);
+      const P = this.pdf; P.addPage('a4', 'landscape');
+      const pw = P.internal.pageSize.getWidth(), ph = P.internal.pageSize.getHeight(), M = 28;
+      P.setFont('helvetica', 'bold').setFontSize(15).setTextColor(15, 23, 42).text(t(`${c.name} - what changed`), M, M + 12);
+      P.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(100, 116, 139).text(t(`${bName} -> ${aName}${c.screenLabel ? ` | ${c.screenLabel}` : ''}${pages > 1 ? ` | part ${pg + 1} of ${pages}` : ''}`), M, M + 26);
+      // Legend (right-aligned)
+      let lx = pw - M; P.setFontSize(8);
+      for (const k of [...CLASS_ORDER].reverse()) {
+        if (!chunk.some((i) => i.f.classification === k)) continue;
+        const label = t(CALLOUT[k].label); lx -= P.getTextWidth(label);
+        P.setTextColor(51, 65, 85).text(label, lx, M + 12); P.setFillColor(...CALLOUT[k].rgb).circle(lx - 6, M + 9.2, 3.2, 'F'); lx -= 18;
+      }
+      const top = M + 42, bottom = ph - 34, colW = 186, gap = 26;
+      const x0 = M + colW + gap, maxW = pw - 2 * (M + colW + gap), maxH = bottom - top;
+      const k = Math.min(maxW / cv.width, maxH / cv.height), w = cv.width * k, h = cv.height * k, ix = x0 + (maxW - w) / 2, iy = top;
+      P.addImage(data, 'JPEG', ix, iy, w, h); P.setDrawColor(203, 213, 225).setLineWidth(0.6).rect(ix, iy, w, h);
+
+      // Measure cards
+      const inner = colW - 14;
+      type Placed = { it: Callout; y: number; h: number; title: string; before: string[]; after: string[]; note: string[]; x: number };
+      const clamp = (lines: string[], n: number) => lines.length > n ? [...lines.slice(0, n - 1), lines[n - 1].replace(/.{0,3}$/, '...')] : lines;
+      const measure = (it: Callout): Placed => {
+        const f = it.f; P.setFont('helvetica', 'normal').setFontSize(7);
+        const has = f.beforeState || f.afterState;
+        const before = has ? clamp(P.splitTextToSize(t(f.beforeState || '-'), inner - 36), 3) : clamp(P.splitTextToSize(t(f.observation), inner - 6), 3);
+        const after = has ? clamp(P.splitTextToSize(t(f.afterState || '-'), inner - 36), 3) : [];
+        P.setFont('helvetica', 'italic').setFontSize(6.5);
+        const note = clamp(P.splitTextToSize(t(f.note || f.implication || ''), inner - 6), 2).filter(Boolean);
+        const hh = 24 + before.length * 8.4 + (after.length ? 3 + after.length * 8.4 : 0) + (note.length ? 4 + note.length * 7.8 : 0) + 5;
+        return { it, y: 0, h: hh, title: t(f.title), before, after, note, x: it.side === 'left' ? M : pw - M - colW };
+      };
+      const sides = (['left', 'right'] as const).map((sd) => chunk.filter((i) => i.side === sd).map(measure));
+      for (const col of sides) {
+        let prev = top - 8;
+        for (const c0 of col) { const r = c0.it.region!; const ideal = iy + (r.y + r.h / 2) * h - 14; c0.y = Math.max(ideal, prev + 8); prev = c0.y + c0.h; }
+        let limit = bottom;
+        for (let i = col.length - 1; i >= 0; i--) { col[i].y = Math.min(col[i].y, limit - col[i].h); limit = col[i].y - 8; }
+        let floor = top; for (const c0 of col) { if (c0.y < floor) c0.y = floor; floor = c0.y + c0.h + 8; }
+      }
+      const all = sides.flat();
+      // Boxes, leader lines, badges
+      for (const c0 of all) {
+        const r = c0.it.region!, col = CALLOUT[c0.it.f.classification].rgb, left = c0.it.side === 'left';
+        const bx = ix + r.x * w, by = iy + r.y * h, bw = Math.max(4, r.w * w), bh = Math.max(4, r.h * h);
+        P.setLineDashPattern([3, 2], 0).setDrawColor(...col).setLineWidth(1.1).rect(bx, by, bw, bh); P.setLineDashPattern([], 0);
+        const ax = left ? bx : bx + bw, ay = by + bh / 2, sx = left ? c0.x + colW : c0.x, sy = c0.y + 12;
+        P.setDrawColor(...col).setLineWidth(0.9).line(sx, sy, ax, ay); P.setFillColor(...col).circle(sx, sy, 1.8, 'F');
+        P.setFillColor(...col).setDrawColor(255, 255, 255).setLineWidth(1).circle(ax, ay, 6.5, 'FD');
+        P.setFont('helvetica', 'bold').setFontSize(7).setTextColor(255, 255, 255).text(String(c0.it.n), ax, ay + 2.4, { align: 'center' });
+      }
+      // Cards
+      for (const c0 of all) {
+        const f = c0.it.f, m = CALLOUT[f.classification], x = c0.x, y = c0.y;
+        P.setFillColor(255, 255, 255).setDrawColor(226, 232, 240).setLineWidth(0.6).roundedRect(x, y, colW, c0.h, 3, 3, 'FD');
+        P.setFillColor(...m.rgb).rect(x, y, 3, c0.h, 'F');
+        P.setFillColor(...m.rgb).circle(x + 14, y + 12, 6, 'F');
+        P.setFont('helvetica', 'bold').setFontSize(7).setTextColor(255, 255, 255).text(String(c0.it.n), x + 14, y + 14.4, { align: 'center' });
+        P.setFontSize(6.2); const chipW = P.getTextWidth(m.chip) + 6;
+        P.setFillColor(...tint(m.rgb)).roundedRect(x + 24, y + 7, chipW, 10, 2, 2, 'F'); P.setTextColor(...m.rgb).text(m.chip, x + 27, y + 14);
+        P.setFontSize(7.8).setTextColor(15, 23, 42); const tw = colW - (24 + chipW + 6) - 6;
+        let title = c0.title; while (title.length > 3 && P.getTextWidth(title) > tw) title = title.slice(0, -4) + '...';
+        P.text(title, x + 24 + chipW + 5, y + 14.6);
+        let ty = y + 29;
+        P.setFontSize(7);
+        if (f.beforeState || f.afterState) {
+          const row = (label: string, lines: string[]) => { P.setFont('helvetica', 'normal').setFontSize(5.6).setTextColor(100, 116, 139).text(label, x + 9, ty); P.setFontSize(7).setTextColor(30, 41, 59).text(lines, x + 42, ty); ty += lines.length * 8.4 + 3; };
+          row('BEFORE', c0.before); row('AFTER', c0.after);
+        } else { P.setFont('helvetica', 'normal').setTextColor(71, 85, 105).text(c0.before, x + 9, ty); ty += c0.before.length * 8.4 + 3; }
+        if (c0.note.length) { P.setFont('helvetica', 'italic').setFontSize(6.5).setTextColor(100, 116, 139).text(c0.note, x + 9, ty + 1); }
+      }
+    }
+    // Back to portrait for the rest of the report.
+    this.pdf.addPage('a4', 'portrait'); this.y = this.M;
+    return true;
+  }
+
   footer() {
     const n = this.pdf.getNumberOfPages();
     for (let i = 1; i <= n; i++) {
       this.pdf.setPage(i); this.pdf.setFont('helvetica', 'normal').setFontSize(8).setTextColor(100, 116, 139);
-      this.pdf.text(t(`${this.title} - DesignGuard`), this.M, this.H - 24);
-      this.pdf.text(`Page ${i} of ${n}`, this.W - this.M, this.H - 24, { align: 'right' });
+      const pw = this.pdf.internal.pageSize.getWidth(), ph = this.pdf.internal.pageSize.getHeight(), m = pw > ph ? 28 : this.M;
+      this.pdf.text(t(`${this.title} - DesignGuard`), m, ph - 16);
+      this.pdf.text(`Page ${i} of ${n}`, pw - m, ph - 16, { align: 'right' });
     }
   }
 }
@@ -158,9 +251,13 @@ export async function comparisonPdf(c: Comparison): Promise<Blob> {
   d.h2('1. Comparison overview');
   d.p(`${c.pairs.length} matched screen pair(s). ${c.pairs.map((p) => `${c.before.find((x) => x.fileId === p.beforeFileId)?.name}: ${p.diff ? `${p.diff.percent.toFixed(1)}% of pixels changed` : 'not measured'}`).join('; ')}.`);
   if (c.status === 'partial') d.p(`Note: partial results. ${c.aiError ?? ''}`, { color: [180, 83, 9] });
-  d.kv([['Changes recorded', String(ai.length)], ['Potential improvements', String(ai.filter((f) => f.classification === 'improvement').length)], ['Potential regressions', String(ai.filter((f) => f.classification === 'potential-regression').length)], ['Neutral changes', String(ai.filter((f) => f.classification === 'neutral').length)], ['Requires review', String(ai.filter((f) => f.classification === 'requires-review').length)]]);
+  d.kv([['Changes recorded', String(ai.length)], ...CLASS_ORDER.map((k) => [CALLOUT[k].label, String(ai.filter((f) => f.classification === k).length)] as [string, string])]);
   d.h2('2. Project information');
   d.kv([['Project', s.projects.find((p) => p.id === c.projectId)?.name ?? 'No project'], ['Screen / product', c.screenLabel || '-'], ['Description', c.description], ['Created', fmtDate(c.createdAt)]]);
+  const nums = new Map(c.pairs.flatMap((p) => layoutCallouts(c.findings, p.id).map((it) => [it.f.id, it.n] as const)));
+  const pairName = (pid: string) => c.before.find((x) => x.fileId === c.pairs.find((p) => p.id === pid)?.beforeFileId)?.name ?? '';
+  let boards = false;
+  for (const p of c.pairs) boards = (await d.calloutBoard(c, p.id)) || boards;
   d.h2('3-5. Original and updated designs');
   for (const p of c.pairs) {
     const b = c.before.find((x) => x.fileId === p.beforeFileId), a = c.after.find((x) => x.fileId === p.afterFileId);
@@ -172,20 +269,21 @@ export async function comparisonPdf(c: Comparison): Promise<Blob> {
     const h2 = await d.image(p.afterFileId, half, 360, fs.filter((f) => f.regionAfter).map((f) => f.regionAfter!), d.M + half + 16, 'AFTER', true);
     d.y += Math.max(h1, h2) + 12;
   }
-  const groups: [string, string][] = [['improvement', '6. Identified improvements'], ['potential-regression', '7. Potential regressions'], ['neutral', '8. Neutral changes'], ['requires-review', 'Changes requiring review']];
-  for (const [cls, title] of groups) {
-    const fs = c.findings.filter((f) => f.classification === cls);
-    d.h2(title);
-    if (!fs.length) { d.p('None identified.'); continue; }
+  d.h2('6-9. Changes explained, by classification');
+  if (boards) d.p('Numbers match the callouts on the "what changed" pages.', { size: 8.5, color: [100, 116, 139] });
+  for (const cls of CLASS_ORDER) {
+    const fs = c.findings.filter((f) => f.classification === cls).sort((a, b) => (a.pairId === b.pairId ? (nums.get(a.id) ?? 0) - (nums.get(b.id) ?? 0) : 0));
+    if (!fs.length) continue;
+    d.ensure(40); d.y += 4;
+    d.p(`${CALLOUT[cls].label} (${fs.length})`, { bold: true, size: 11.5, color: CLS_RGB[cls] });
     for (const f of fs) {
       d.ensure(70);
-      d.h3(`${f.title}`, CLS_RGB[f.classification]);
-      d.p(`${catLabel(f.category)} | Pixel diff | Confidence: ${f.confidence} | Location: ${f.location} | Review: ${f.reviewStatus}`, { size: 8.5, color: [100, 116, 139] });
-      if (f.beforeState || f.afterState) d.p(`Before: ${f.beforeState || '-'}   After: ${f.afterState || '-'}`);
-      d.p(`Observed: ${f.observation}`);
+      d.h3(`${nums.get(f.id) ?? '-'}. ${f.title}${c.pairs.length > 1 ? `  (${pairName(f.pairId)})` : ''}`, CLS_RGB[f.classification]);
+      d.p(`${CALLOUT[f.classification].label} | ${catLabel(f.category)} | ${f.origin === 'manual' ? 'Marked by reviewer' : 'Pixel diff'} | Location: ${f.location} | Review: ${f.reviewStatus}`, { size: 8.5, color: [100, 116, 139] });
+      if (f.beforeState || f.afterState) { d.p(`Before: ${f.beforeState || '-'}`); d.p(`After: ${f.afterState || '-'}`); }
+      if (f.origin !== 'manual') d.p(`Measured: ${f.observation}`, { size: 8.5, color: [100, 116, 139] });
       if (f.implication) d.p(`Possible impact: ${f.implication}`);
-      if (f.considerations) d.p(`9. Recommendation: ${f.considerations}`, { bold: true, color: [15, 23, 42] });
-      if (f.note) d.p(`Design decision note: ${f.note}`, { indent: 12, size: 8.5 });
+      if (f.note) d.p(`Explanation: ${f.note}`, { bold: true, color: [15, 23, 42] });
       for (const cm of f.comments) d.p(`Comment (${cm.author}, ${fmtDate(cm.at)}): ${cm.text}`, { size: 8.5, indent: 12 });
     }
   }

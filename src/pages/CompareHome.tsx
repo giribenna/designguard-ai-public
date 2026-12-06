@@ -28,7 +28,7 @@ export default function CompareHome() {
                 <Link to={`/compare/${c.id}`} className="block hover:bg-slate-50 dark:hover:bg-slate-800/40">
                   {c.pairs[0] && <div className="grid grid-cols-2 border-b border-slate-200 dark:border-slate-800"><Thumb fileId={c.pairs[0].beforeFileId} alt="" className="h-28 border-r border-slate-200 dark:border-slate-800" /><Thumb fileId={c.pairs[0].afterFileId} alt="" className="h-28" /></div>}
                   <div className="p-3"><div className="flex items-center justify-between gap-2"><span className="truncate font-medium">{c.name}</span><AuditStatusBadge status={c.status} /></div>
-                    <div className="muted mt-1 text-xs">{c.findings.filter((f) => f.origin === 'ai').length} changes · {c.findings.filter((f) => f.classification === 'potential-regression').length} potential regressions · {fmtRel(c.updatedAt)}</div></div>
+                    <div className="muted mt-1 text-xs">{c.findings.length} changes · {c.findings.filter((f) => f.classification === 'potential-regression').length} potential regressions · {fmtRel(c.updatedAt)}</div></div>
                 </Link>
               </li>
             ))}

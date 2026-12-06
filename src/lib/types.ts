@@ -29,7 +29,7 @@ export const COMPARE_CATEGORIES = [
 ] as const;
 export type CompareCategory = (typeof COMPARE_CATEGORIES)[number]['id'];
 
-export type Classification = 'improvement' | 'potential-regression' | 'neutral' | 'requires-review';
+export type Classification = 'improvement' | 'neutral' | 'requires-review' | 'needs-decision' | 'potential-regression' | 'missed';
 export type Region = { x: number; y: number; w: number; h: number };
 
 export interface Project { id: string; name: string; description: string; createdAt: number; updatedAt: number }
@@ -91,7 +91,7 @@ export interface CompareFinding {
   id: string; title: string; pairId: string; category: CompareCategory; classification: Classification;
   location: string; regionBefore: Region | null; regionAfter: Region | null; beforeState: string; afterState: string;
   observation: string; implication: string; considerations: string; confidence: 'low' | 'medium' | 'high';
-  origin: 'pixel-diff' | 'ai'; reviewStatus: 'open' | 'intentional' | 'flagged' | 'accepted'; note: string; comments: Comment[];
+  origin: 'pixel-diff' | 'ai' | 'manual'; reviewStatus: 'open' | 'intentional' | 'flagged' | 'accepted'; note: string; comments: Comment[];
 }
 
 export interface Annotation { id: string; pairId: string; side: 'before' | 'after'; x: number; y: number; text: string; at: number }
