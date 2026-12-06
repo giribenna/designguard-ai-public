@@ -66,12 +66,12 @@ export function DropZone({ label, description, onFiles, multiple = true, accept 
           over ? (tone === 'violet' ? 'border-violet-600 bg-violet-50 dark:bg-violet-950/40' : 'border-blue-600 bg-blue-50 dark:bg-blue-950/40') : 'border-slate-300 dark:border-slate-700')}>
         <Upload className={cx('mb-2 size-6', tone === 'violet' ? 'text-violet-700 dark:text-violet-400' : 'text-blue-700 dark:text-blue-400')} aria-hidden />
         <div className="font-medium">{label}</div>
-        <p className="muted mt-1 text-sm">{description ?? 'Drag and drop PNG, JPG or PDF files here, or'}</p>
+        <p className="muted mt-1 text-sm">{description ?? 'Drag and drop PNG, JPG, SVG or PDF files here, or'}</p>
         <label htmlFor={id} className={cx('mt-3 cursor-pointer rounded-md px-4 py-2 text-sm font-medium text-white focus-within:outline-2', tone === 'violet' ? 'bg-violet-700 hover:bg-violet-800' : 'bg-blue-700 hover:bg-blue-800')}>
           Choose files
           <input ref={input} id={id} type="file" accept={accept} multiple={multiple} className="sr-only" onChange={(e) => handle(e.target.files)} />
         </label>
-        <p className="muted mt-2 text-xs">PNG, JPG/JPEG or PDF · up to 25 MB each · PDFs are split into pages (max 10). Files are stored on this device.</p>
+        <p className="muted mt-2 text-xs">PNG, JPG/JPEG, SVG or PDF · up to 25 MB each · PDFs are split into pages (max 10), SVGs are rendered locally. Files are stored on this device.</p>
       </div>
       {busy && <div className="mt-2"><Spinner label={busy} /></div>}
       {errors.length > 0 && <Alert kind="warning" className="mt-2" title="Some files were not added">{errors.map((e) => <div key={e}>{e}</div>)}</Alert>}
@@ -91,7 +91,7 @@ export function FileTile({ fileId, name, meta, onRemove, onReplace, children }: 
         <div className="mt-2 flex gap-1">
           {onReplace && <>
             <button type="button" className="rounded px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-slate-800" onClick={() => rep.current?.click()}>Replace</button>
-            <input ref={rep} type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" className="sr-only" aria-label={`Replace ${name}`} tabIndex={-1}
+            <input ref={rep} type="file" accept="image/png,image/jpeg,image/svg+xml,.png,.jpg,.jpeg,.svg" className="sr-only" aria-label={`Replace ${name}`} tabIndex={-1}
               onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; const r = await importDesignFiles([f]); if (r.files[0]) onReplace(r.files[0]); else alert(r.errors.join('\n')); }} />
           </>}
           {onRemove && <button type="button" onClick={onRemove} className="ml-auto inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-red-700 hover:bg-red-50 dark:text-red-400 dark:hover:bg-slate-800" aria-label={`Remove ${name}`}><Trash2 className="size-3" />Remove</button>}

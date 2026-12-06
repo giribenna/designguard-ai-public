@@ -37,6 +37,8 @@ export interface Project { id: string; name: string; description: string; create
 export interface StoredFile {
   id: string; name: string; mime: string; size: number; width: number; height: number;
   blob: Blob; createdAt: number; origin: 'upload' | 'pdf-page' | 'url-capture'; sourceName?: string;
+  /** Rendered pixels per CSS pixel, for designs imported from SVG. */
+  svgScale?: number;
 }
 
 export interface Screen { fileId: string; name: string; width: number; height: number; scale: 1 | 2 | 3 }

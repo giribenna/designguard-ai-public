@@ -1,10 +1,10 @@
-import { CheckCircle2, ChevronDown, ChevronRight, Pipette, Plus, Trash2, XCircle } from 'lucide-react';
+import { CheckCircle2, ChevronDown, ChevronRight, Pipette, Plus, RefreshCw, Trash2, XCircle } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ScreenImage } from '../components/media';
 import { ReportActions } from '../components/ShareReport';
 import { Alert, Badge, Button, Card, EmptyState, Field, Modal, PageHeader, SeverityBadge, Stat, VerificationBadge, sevLabel } from '../components/ui';
-import { COVERAGE, type CoverageStatus } from '../lib/auditEngine';
+import { COVERAGE, runAudit, type CoverageStatus } from '../lib/auditEngine';
 import { contrast, hex, type RGB } from '../lib/color';
 import { loadImage } from '../lib/files';
 import { sampleAt } from '../lib/pixels';
@@ -25,6 +25,7 @@ export default function AuditResults() {
   const [selected, setSelected] = useState<string | null>(null);
   const [f, setF] = useState({ q: '', sev: '', cat: '', src: '', status: 'open-all', ver: '', sort: 'severity' });
   const [inspector, setInspector] = useState(false);
+  const [rerun, setRerun] = useState(false);
 
   const findings = useMemo(() => {
     if (!a) return [];
@@ -54,6 +55,7 @@ export default function AuditResults() {
         description={<span className="flex flex-wrap items-center gap-2"><AuditStatusBadge status={a.status} /> Last run {fmtDate(a.completedAt)} · {a.screens.length} screen(s) · {{ both: 'Generic + Organisation guidelines', generic: 'Generic guidelines', organisation: 'Organisation guidelines' }[a.mode]}</span>}
         actions={<>
           <ReportActions kind="audit" source={a} />
+          <Button variant="secondary" disabled={rerun} onClick={async () => { setRerun(true); await runAudit(a.id, () => undefined).catch(() => undefined); setRerun(false); }}><RefreshCw className={cx('size-4', rerun && 'animate-spin')} aria-hidden />{rerun ? 'Re-running…' : 'Re-run checks'}</Button>
           <Button variant="secondary" onClick={() => setInspector(true)}><Pipette className="size-4" aria-hidden />Contrast inspector</Button>
           <Button variant="ghost" className="text-red-700 dark:text-red-400" onClick={async () => { if (confirm(`Delete audit “${a.name}”? Its uploaded screens are removed from this device unless used elsewhere. Generated reports stay in Reports.`)) { await deleteAudit(a.id); nav('/history/audits'); } }}><Trash2 className="size-4" aria-hidden />Delete</Button>
         </>} />

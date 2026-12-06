@@ -9,14 +9,58 @@ pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
 export const MAX_PDF_PAGES = 10;
-export const ACCEPT_DESIGNS = 'image/png,image/jpeg,application/pdf,.png,.jpg,.jpeg,.pdf';
+export const ACCEPT_DESIGNS = 'image/png,image/jpeg,image/svg+xml,application/pdf,.png,.jpg,.jpeg,.svg,.pdf';
 
-async function sniff(file: Blob): Promise<'png' | 'jpeg' | 'pdf' | null> {
+async function sniff(file: Blob): Promise<'png' | 'jpeg' | 'pdf' | 'svg' | null> {
   const b = new Uint8Array(await file.slice(0, 8).arrayBuffer());
   if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'png';
   if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'jpeg';
   if (b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46) return 'pdf';
+  const head = (await file.slice(0, 4096).text()).replace(/^﻿/, '').trimStart();
+  if (/^(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*|<!DOCTYPE[^>]*>\s*)*<svg[\s>]/i.test(head)) return 'svg';
   return null;
+}
+
+/** Approximate long edge, in pixels, that vector (SVG) designs are rendered at. */
+const SVG_TARGET = 2000;
+
+/**
+ * Renders an SVG to a PNG locally. Scripts and external resources inside the SVG never run or load: the browser
+ * draws SVG images loaded through <img> in a restricted mode.
+ */
+async function rasteriseSvg(file: File) {
+  const text = await file.text();
+  const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
+  const root = doc.documentElement;
+  if (root.nodeName.toLowerCase() !== 'svg' || doc.getElementsByTagName('parsererror').length) throw new Error('the SVG markup is invalid');
+  const num = (v: string | null) => { const m = v?.trim().match(/^([\d.]+)(px)?$/); return m ? parseFloat(m[1]) : NaN; };
+  const vb = (root.getAttribute('viewBox') ?? '').trim().split(/[\s,]+/).map(Number);
+  let w = num(root.getAttribute('width')), h = num(root.getAttribute('height'));
+  if (!(w > 0 && h > 0)) {
+    if (vb.length === 4 && vb[2] > 0 && vb[3] > 0) {
+      if (w > 0) h = (w * vb[3]) / vb[2]; else if (h > 0) w = (h * vb[2]) / vb[3]; else { w = vb[2]; h = vb[3]; }
+    } else { w = w > 0 ? w : 1440; h = h > 0 ? h : 1024; }
+  }
+  // Give the SVG explicit pixel dimensions so every browser draws it at the requested size.
+  if (!root.getAttribute('viewBox')) root.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  // Whole-number scale (1x–3x) so the screen's export scale is exact; only huge artboards are reduced.
+  const long = Math.max(w, h);
+  const k = long > 4096 ? 4096 / long : Math.max(1, Math.min(3, Math.round(SVG_TARGET / long)));
+  const W = Math.max(1, Math.round(w * k)), H = Math.max(1, Math.round(h * k));
+  root.setAttribute('width', String(W)); root.setAttribute('height', String(H));
+  root.setAttribute('preserveAspectRatio', root.getAttribute('preserveAspectRatio') ?? 'xMidYMid meet');
+  const src = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(doc)], { type: 'image/svg+xml' }));
+  try {
+    const img = new Image();
+    img.src = src;
+    await img.decode();
+    const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H); // transparent areas appear white, as on a page
+    ctx.drawImage(img, 0, 0, W, H);
+    const blob = await new Promise<Blob>((r, j) => canvas.toBlob((b) => (b ? r(b) : j(new Error('render failed'))), 'image/png'));
+    return { blob, width: W, height: H, cssWidth: w };
+  } finally { URL.revokeObjectURL(src); }
 }
 
 async function dims(blob: Blob) {
@@ -34,7 +78,7 @@ export async function importDesignFiles(list: FileList | File[], onProgress?: (m
   for (const file of Array.from(list)) {
     if (file.size > MAX_FILE_BYTES) { errors.push(`${file.name}: larger than 25 MB.`); continue; }
     const kind = await sniff(file);
-    if (!kind) { errors.push(`${file.name}: not a PNG, JPEG or PDF file.`); continue; }
+    if (!kind) { errors.push(`${file.name}: not a PNG, JPEG, SVG or PDF file.`); continue; }
     try {
       if (kind === 'pdf') {
         onProgress?.(`Rendering ${file.name}…`);
@@ -53,6 +97,11 @@ export async function importDesignFiles(list: FileList | File[], onProgress?: (m
           const f: StoredFile = { id: uid('fil_'), name: `${file.name.replace(/\.pdf$/i, '')} – page ${i}`, mime: 'image/png', size: blob.size, width: canvas.width, height: canvas.height, blob, createdAt: Date.now(), origin: 'pdf-page', sourceName: file.name };
           await saveFile(f); out.push(f);
         }
+      } else if (kind === 'svg') {
+        onProgress?.(`Rendering ${file.name}…`);
+        const r = await rasteriseSvg(file);
+        const f: StoredFile = { id: uid('fil_'), name: file.name, mime: 'image/png', size: r.blob.size, width: r.width, height: r.height, blob: r.blob, createdAt: Date.now(), origin: 'upload', sourceName: file.name, svgScale: r.width / r.cssWidth };
+        await saveFile(f); out.push(f);
       } else {
         const { width, height } = await dims(file);
         const f: StoredFile = { id: uid('fil_'), name: file.name, mime: kind === 'png' ? 'image/png' : 'image/jpeg', size: file.size, width, height, blob: file, createdAt: Date.now(), origin: 'upload' };
@@ -74,7 +123,11 @@ export async function storeBase64Png(b64: string, name: string, origin: StoredFi
   return f;
 }
 
-export function toScreen(f: StoredFile): Screen { return { fileId: f.id, name: f.name, width: f.width, height: f.height, scale: f.width >= 2000 ? 2 : 1 }; }
+export function toScreen(f: StoredFile): Screen {
+  // SVGs are rendered at a known scale, so their CSS size is exact.
+  const scale = f.svgScale ? Math.round(f.svgScale * 100) / 100 : f.width >= 2000 ? 2 : 1;
+  return { fileId: f.id, name: f.name, width: f.width, height: f.height, scale };
+}
 
 const urlCache = new Map<string, string>();
 export async function fileUrl(id: string): Promise<string | null> {

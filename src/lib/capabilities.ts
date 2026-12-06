@@ -1,5 +1,5 @@
 export const CAPABILITIES: [feature: string, note: string][] = [
-  ['Upload PNG, JPG and PDF designs', 'Files are processed and stored on this device only.'],
+  ['Upload PNG, JPG, SVG and PDF designs', 'Files are processed and stored on this device only.'],
   ['Projects, audits, comparisons and reports', 'Saved in this browser (IndexedDB). Nothing is uploaded anywhere.'],
   ['Guideline library (generic and organisation)', 'Including importing PDF, DOCX and text guideline documents.'],
   ['Measured checks (resolution, viewport, brand palette)', 'Calculated from image pixels.'],

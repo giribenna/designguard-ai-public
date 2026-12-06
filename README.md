@@ -3,7 +3,7 @@
 An offline design audit and design comparison app that runs entirely in your browser.
 **No AI, no server, no account, no internet needed after the first visit.** Your designs never leave your device.
 
-- **Design Audit**: *"Is my design following the required guidelines?"* Upload PNG/JPG/PDF screens and get measured checks plus a guided checklist of WCAG 2.2, Nielsen Norman heuristics, UX best practices and your organisation's own rules.
+- **Design Audit**: *"Is my design following the required guidelines?"* Upload PNG/JPG/SVG/PDF screens and get measured checks plus a guided checklist of WCAG 2.2, Nielsen Norman heuristics, UX best practices and your organisation's own rules.
 - **Design Comparison Studio**: *"What changed between my designs?"* Upload before/after screens. Changed areas are detected automatically, you review them side by side or with a slider, overlay or difference view, and you classify each change.
 
 ---
@@ -22,9 +22,10 @@ Your work is saved in that browser on that computer. To share results, download 
 
 | Feature | How it works |
 |---|---|
-| Upload designs | PNG, JPG and PDF (PDF pages are split into screens). Stored only in your browser. |
+| Upload designs | PNG, JPG, SVG and PDF (PDF pages are split into screens; SVGs are rendered to images locally). Stored only in your browser. |
 | Measured checks | Image resolution, viewport size, and dominant colours compared with your organisation's palette (any hex colours written in your colour rules). |
 | Guideline checklist | Every guideline in scope is listed. Mark each one **Pass**, **Issue found** or **Not applicable**. Issues open a form to log a finding with severity and a recommendation. |
+| Automatic text contrast scan | Every audit finds the lines of text on each screen, measures text and background colours and flags every line below WCAG 2.2 AA (4.5:1, or 3:1 for large text). Text over photos is measured against the worst part of the background too. Small text (under 12px) is flagged. Guidelines with measured issues are marked "Issue found" in the checklist automatically. Use **Re-run checks** on older audits. |
 | Contrast inspector | Click the text colour, then the background, and get the exact WCAG contrast ratio. Failing results can be added as findings. |
 | Guideline library | 43 built-in generic guidelines, plus your own collections: add rules by hand, paste text, or import PDF / DOCX / TXT documents. |
 | Comparison | Pixel-by-pixel difference, with changed areas boxed. Views: side by side (synced scroll and zoom), slider, overlay, difference. Classify each change as Improvement / Potential regression / Neutral / Requires review, add notes, comments and pinned annotations. |
@@ -90,6 +91,7 @@ npm run preview
 ## Known limitations
 
 - Pixel-sampled contrast can be affected by anti-aliasing, gradients or images behind text. Confirm with your design tokens.
+- The automatic text scan finds text by its shape, not by reading it. Very small or blurry exports, decorative lettering and text inside photos can be missed or mistaken; export screens at 1x or higher for the best results.
 - Pixel comparison works best when both screens have the same size. Mark pairs whose viewport intentionally differs.
 - Guideline document import picks out rule-like lines (bullets, "must/should" statements). Use the review step to correct it. Scanned PDFs contain no text to import.
 - Clearing the browser's site data deletes your work. Settings → *Protect my data* asks the browser to keep it.

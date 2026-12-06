@@ -1,6 +1,8 @@
-import { HEX_RE, deltaE, hex, parseHex, type RGB } from './color';
+import { HEX_RE, contrast, deltaE, hex, luminance, parseHex, type RGB } from './color';
 
+import { loadImage } from './files';
 import { dominantColours } from './pixels';
+import { scanScreenText } from './textScan';
 import { allGuidelines, getState, notify, saveAudit } from './store';
 import type { Audit, CheckResult, Finding, Guideline } from './types';
 import { uid } from './util';
@@ -63,6 +65,93 @@ async function paletteCheck(a: Audit, rules: Guideline[]) {
   return { checks, findings };
 }
 
+const MAX_LINE_FINDINGS = 15;
+
+/** Nearest colour along the black/white axis that reaches the required ratio on `bg` (illustrative suggestion). */
+function fixFor(fg: RGB, bg: RGB, req: number): RGB {
+  const towards: RGB = luminance(fg) > luminance(bg) ? [255, 255, 255] : [0, 0, 0];
+  for (let t = 0; t <= 1.0001; t += 0.05) {
+    const c = fg.map((v, i) => v + (towards[i] - v) * t) as RGB;
+    if (contrast(c, bg) >= req) return c;
+  }
+  return towards;
+}
+
+/**
+ * Automatic text scan (WCAG 1.4.3 + typography). Finds lines of text on each screen, measures text vs. background
+ * colour and flags every line below AA — including text over photos, where the worst part of the background counts.
+ */
+async function textContrastScan(a: Audit) {
+  const checks: CheckResult[] = []; const findings: Finding[] = [];
+  const g143 = { source: 'generic' as const, guidelineId: 'gen:wcag-1.4.3', guidelineName: 'Text contrast (minimum)' };
+  for (const s of a.screens) {
+    const img = await loadImage(s.fileId);
+    const { lines, workScale } = await scanScreenText(img);
+    // Font size is only meaningful when the export is big enough; otherwise use the stricter normal-text threshold.
+    const sizeKnown = Math.max(s.width, s.height) >= 640;
+    let fails = 0, busy = 0; const small: number[] = [];
+    const ranked = lines.map((l) => {
+      const fontPx = l.capPx / workScale / s.scale / 0.72;
+      const large = sizeKnown && fontPx >= 24;
+      const req = large ? 3 : 4.5;
+      return { l, fontPx, large, req };
+    });
+    for (const r of ranked) if (sizeKnown && r.fontPx < 12) small.push(r.fontPx);
+    const bad = ranked.filter((r) => r.l.ratio < r.req || (r.l.worst < r.req && r.l.bgStd > 14)).sort((x, y) => x.l.worst / x.req - y.l.worst / y.req);
+    for (const r of bad.slice(0, MAX_LINE_FINDINGS)) {
+      const { l, req } = r;
+      const failsAvg = l.ratio < req;
+      if (failsAvg) fails++; else busy++;
+      const onImage = l.bgStd > 14;
+      const shown = failsAvg ? l.ratio : l.worst;
+      const fix = fixFor(l.fg, failsAvg ? l.bg : l.worstBg, req);
+      const where = `${l.region.y < 0.33 ? 'top' : l.region.y < 0.66 ? 'middle' : 'bottom'} ${l.region.x + l.region.w / 2 < 0.33 ? 'left' : l.region.x + l.region.w / 2 < 0.66 ? 'centre' : 'right'}`;
+      const sizeTxt = sizeKnown ? `≈${Math.round(r.fontPx)}px (${r.large ? 'large' : 'normal'} text, needs ${req}:1)` : `unknown — the image is too small to tell, so the stricter 4.5:1 normal-text threshold is applied`;
+      findings.push({
+        ...blankFinding(), ...g143, screenFileId: s.fileId, category: 'colour-contrast',
+        severity: shown < 2 ? 'critical' : shown < 3 ? 'high' : 'medium',
+        title: failsAvg
+          ? `Low text contrast ${shown.toFixed(2)}:1 (needs ${req}:1)${onImage ? ' on image background' : ''}`
+          : `Text partly unreadable over busy background (${l.worst.toFixed(2)}:1 at worst)`,
+        description: failsAvg
+          ? `A line of ${l.polarity} text (${where} of the screen) has a contrast ratio of ${l.ratio.toFixed(2)}:1 against its background, below the WCAG 2.2 AA minimum of ${req}:1.${onImage ? ' The text sits on a photo/texture, so contrast varies and some letters fall to ' + l.worst.toFixed(2) + ':1.' : ''}`
+          : `A line of ${l.polarity} text (${where}) passes on average (${l.ratio.toFixed(2)}:1) but sits on a busy background; where the background is closest to the text colour, contrast drops to ${l.worst.toFixed(2)}:1.`,
+        region: l.region,
+        evidence: `Automatically detected text line (${l.chars} characters estimated). Measured text colour ${hex(l.fg)}, average background ${hex(l.bg)} → ${l.ratio.toFixed(2)}:1; worst background ${hex(l.worstBg)} → ${l.worst.toFixed(2)}:1. Background variation ${Math.round(l.bgStd)}/255${onImage ? ' (photographic or textured)' : ''}. Estimated font size: ${sizeTxt}.`,
+        whyItMatters: 'Low-contrast text is hard or impossible to read for people with low vision, older users and anyone in bright light. Text over photos is especially fragile because contrast changes from letter to letter.',
+        recommendation: onImage
+          ? `Put the text on a solid or semi-opaque surface (e.g. a dark 50–60% scrim or gradient behind white text), move it to a calm part of the image, or change the text colour — e.g. ${hex(fix)} reaches ${req}:1 here.`
+          : `Change the text or background colour to reach at least ${req}:1 — e.g. text ${hex(fix)} on ${hex(l.bg)}.`,
+        expectedOutcome: `Every part of the text meets ${req}:1 (WCAG 2.2 SC 1.4.3, AA).`,
+        exampleBefore: `${hex(l.fg)} on ${hex(failsAvg ? l.bg : l.worstBg)} = ${shown.toFixed(2)}:1`,
+        exampleAfter: `${hex(fix)} on ${hex(failsAvg ? l.bg : l.worstBg)} = ${contrast(fix, failsAvg ? l.bg : l.worstBg).toFixed(2)}:1`,
+        confidence: 'medium', verification: 'measured', origin: 'deterministic',
+        measurement: { fg: hex(l.fg), bg: hex(failsAvg ? l.bg : l.worstBg), ratio: shown, required: req, estFontPx: sizeKnown ? Math.round(r.fontPx) : undefined },
+      });
+    }
+    if (small.length) {
+      findings.push({
+        ...blankFinding(), source: 'generic', guidelineId: 'gen:ty-body-size', guidelineName: 'Readable body text size', screenFileId: s.fileId,
+        category: 'typography', severity: Math.min(...small) < 10 ? 'high' : 'medium',
+        title: `Small text detected (≈${Math.round(Math.min(...small))}px)`,
+        description: `${small.length} line(s) of text are estimated below 12 CSS px, which is hard to read on most devices.`,
+        evidence: `Estimated from measured letter heights at ${s.scale}x export scale: ${small.map((v) => Math.round(v) + 'px').join(', ')}. Estimates are ±2px.`,
+        whyItMatters: 'Very small text strains reading, fails users with low vision and becomes illegible when contrast is also low.',
+        recommendation: 'Use at least 16px for body text and no less than 12px for captions and metadata.',
+        expectedOutcome: 'Body text 16px or more; secondary text 12px or more.', confidence: 'low',
+      });
+    }
+    const allBad = bad.length;
+    checks.push({
+      id: uid('chk_'), kind: 'deterministic', screenFileId: s.fileId, name: 'Automatic text contrast scan (WCAG 1.4.3)', passed: lines.length > 0 && allBad === 0,
+      detail: lines.length
+        ? `${lines.length} text line(s) detected; ${fails} below AA${busy ? `, ${busy} unreadable in parts over a busy background` : ''}${allBad > MAX_LINE_FINDINGS ? ` (worst ${MAX_LINE_FINDINGS} reported)` : ''}.`
+        : 'No text lines could be detected automatically — check text contrast manually with the contrast inspector.',
+    });
+  }
+  return { checks, findings };
+}
+
 /** Checklist statuses a reviewer can give each guideline in scope. */
 export const COVERAGE = {
   'not-reviewed': 'Not reviewed',
@@ -78,6 +167,7 @@ export async function runAudit(auditId: string, onProgress: (p: ProgressStep[]) 
   const steps: ProgressStep[] = [
     { key: 'prep', label: 'Preparing screens', state: 'pending' },
     { key: 'det', label: 'Measured checks (resolution, viewport, brand palette)', state: 'pending' },
+    { key: 'text', label: 'Scanning text for contrast and size (WCAG 1.4.3)', state: 'pending' },
     { key: 'list', label: 'Building the guideline review checklist', state: 'pending' },
   ];
   const upd = (key: string, state: StepState, detail?: string) => { const s = steps.find((x) => x.key === key)!; s.state = state; if (detail !== undefined) s.detail = detail; onProgress(steps.map((x) => ({ ...x }))); };
@@ -101,9 +191,22 @@ export async function runAudit(auditId: string, onProgress: (p: ProgressStep[]) 
     upd('det', 'done', `${det.checks.length + pal.checks.length} checks${det.paletteRules.length ? '' : ' (no organisation colour rules with hex values, so the palette check does not apply)'}`);
   } catch (e) { failed = (e as Error).message; upd('det', 'failed', failed); }
 
+  upd('text', 'running');
+  try {
+    const tx = await textContrastScan(a);
+    a.checks.push(...tx.checks); a.findings.push(...tx.findings);
+    const n = tx.findings.length;
+    upd('text', 'done', n ? `${n} issue(s) found` : 'No text issues detected');
+  } catch (e) { failed = failed || (e as Error).message; upd('text', 'failed', (e as Error).message); }
+
   upd('list', 'running');
-  a.coverage = guidelines.map((g) => ({ guidelineId: g.id, status: prev.get(g.id) ?? 'not-reviewed' }));
-  upd('list', 'done', `${a.coverage.length} guidelines to review`);
+  // Guidelines with measured issues are marked "Issue found" automatically (unless a reviewer marked them N/A).
+  const issues = new Set(a.findings.filter((f) => f.status === 'open').map((f) => f.guidelineId));
+  a.coverage = guidelines.map((g) => {
+    const p = prev.get(g.id) ?? 'not-reviewed';
+    return { guidelineId: g.id, status: issues.has(g.id) && p !== 'not-applicable' ? 'issue-found' : p };
+  });
+  upd('list', 'done', `${a.coverage.length} guidelines to review, ${a.coverage.filter((c) => c.status === 'issue-found').length} with issues`);
 
   a.status = failed ? 'partial' : 'completed';
   a.aiStatus = 'skipped'; a.aiError = failed || undefined;

@@ -27,7 +27,7 @@ export default function AuditHome() {
         </Card>
       )}
       {recent.length === 0 ? (
-        <EmptyState icon={<ClipboardCheck className="size-8" />} title="Run your first design audit" body="Upload PNG, JPG or PDF screens, choose generic and/or organisation guidelines, and get findings with clear evidence and recommendations." action={<LinkButton to="/audit/new">Start Design Audit</LinkButton>} />
+        <EmptyState icon={<ClipboardCheck className="size-8" />} title="Run your first design audit" body="Upload PNG, JPG, SVG or PDF screens, choose generic and/or organisation guidelines, and get findings with clear evidence and recommendations." action={<LinkButton to="/audit/new">Start Design Audit</LinkButton>} />
       ) : (
         <>
           <h2 className="mb-3 text-sm font-semibold">Recent audits</h2>
