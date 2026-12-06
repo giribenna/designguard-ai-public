@@ -1,6 +1,8 @@
 import { jsPDF } from 'jspdf';
 import { CALLOUT, CLASS_ORDER, layoutCallouts, type Callout } from './callouts';
 import { loadImage } from './files';
+import { cropCanvas } from './pixels';
+import { padRegion } from './regionDescribe';
 import { getState, saveReport } from './store';
 import { AUDIT_CATEGORIES, COMPARE_CATEGORIES, SEVERITIES, originLabel, type Audit, type Comparison, type Region, type Report } from './types';
 import { fmtDate, uid } from './util';
@@ -70,6 +72,28 @@ class Doc {
     this.pdf.setDrawColor(203, 213, 225).rect(px, top, w, h);
     if (!noAdvance) this.y = top + h + 10;
     return h + (label ? 14 : 0);
+  }
+  /** Before and after crops of one changed area, side by side. */
+  async crops(beforeId: string, afterId: string, rb: Region | null, ra: Region | null) {
+    const rB = rb ?? ra, rA = ra ?? rb;
+    if (!rB || !rA) return;
+    const [ib, ia] = await Promise.all([loadImage(beforeId).catch(() => null), loadImage(afterId).catch(() => null)]);
+    if (!ib || !ia) return;
+    const maxW = (this.W - 2 * this.M - 16) / 2, maxH = 90;
+    const draw = (img: HTMLImageElement, r: Region, x: number, label: string) => {
+      const p = padRegion(r, 0.2, 0.015);
+      const c = cropCanvas(img, p, 600);
+      const k = Math.min(maxW / c.width, maxH / c.height);
+      const w = c.width * k, h = c.height * k;
+      this.pdf.setFont('helvetica', 'bold').setFontSize(7.5).setTextColor(100, 116, 139).text(label, x, this.y + 7);
+      this.pdf.addImage(c.toDataURL('image/jpeg', 0.85), 'JPEG', x, this.y + 10, w, h);
+      this.pdf.setDrawColor(203, 213, 225).rect(x, this.y + 10, w, h);
+      this.pdf.setDrawColor(217, 119, 6).setLineDashPattern([3, 2], 0).rect(x + (r.x - p.x) / p.w * w, this.y + 10 + (r.y - p.y) / p.h * h, r.w / p.w * w, r.h / p.h * h).setLineDashPattern([], 0);
+      return h;
+    };
+    this.ensure(maxH + 18);
+    const h = Math.max(draw(ib, rB, this.M, 'BEFORE'), draw(ia, rA, this.M + maxW + 16, 'NOW'));
+    this.y += h + 16;
   }
   /** Landscape "what changed" board: the updated screen with numbered boxes, explanation cards on both sides and leader lines. */
   async calloutBoard(c: Comparison, pairId: string) {
@@ -281,6 +305,8 @@ export async function comparisonPdf(c: Comparison): Promise<Blob> {
       d.h3(`${nums.get(f.id) ?? '-'}. ${f.title}${c.pairs.length > 1 ? `  (${pairName(f.pairId)})` : ''}`, CLS_RGB[f.classification]);
       d.p(`${CALLOUT[f.classification].label} | ${catLabel(f.category)} | ${originLabel[f.origin]} | Location: ${f.location} | Review: ${f.reviewStatus}`, { size: 8.5, color: [100, 116, 139] });
       if (f.beforeState || f.afterState) { d.p(`Before: ${f.beforeState || '-'}`); d.p(`After: ${f.afterState || '-'}`); }
+      const fp = c.pairs.find((x) => x.id === f.pairId);
+      if (fp && (f.regionBefore || f.regionAfter)) await d.crops(fp.beforeFileId, fp.afterFileId, f.regionBefore, f.regionAfter);
       if (f.origin !== 'manual') d.p(`${f.origin === 'heuristic' ? 'Detected' : 'Measured'}: ${f.observation}`, { size: 8.5, color: [100, 116, 139] });
       if (f.considerations && f.origin === 'heuristic') d.p(`To check: ${f.considerations}`, { size: 8.5, color: [100, 116, 139] });
       if (f.implication) d.p(`Possible impact: ${f.implication}`);

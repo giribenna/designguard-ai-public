@@ -1,7 +1,7 @@
 import { ChevronDown, ChevronRight, MapPin, RotateCcw, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ScreenImage, useFileUrl, type Marker } from '../components/media';
+import { RegionCompare, ScreenImage, useFileUrl, type Marker } from '../components/media';
 import { CalloutBoard } from '../components/CalloutBoard';
 import { ReportActions } from '../components/ShareReport';
 import { Alert, Badge, Button, Card, EmptyState, PageHeader, ProgressSteps, Spinner, Stat, Tabs, classMeta, verifyMeta } from '../components/ui';
@@ -195,13 +195,13 @@ function FindingGroups({ c, pairId, cls, rev, selected, onSelect, onUpdate, onDe
     <div className="space-y-5">
       {COMPARE_CATEGORIES.map((cat) => {
         const fs = list.filter((f) => f.category === cat.id); if (!fs.length) return null;
-        return <section key={cat.id}><h3 className="mb-2 text-sm font-semibold">{cat.label} <span className="muted font-normal">({fs.length})</span></h3><ul className="space-y-2">{fs.map((f) => <CFItem key={f.id} f={f} n={nums.get(f.id)} active={selected === f.id} onSelect={() => onSelect(f.id)} onUpdate={(p) => onUpdate(f.id, p)} onDelete={() => { if (confirm(`Delete “${f.title}”?`)) onDelete(f.id); }} />)}</ul></section>;
+        return <section key={cat.id}><h3 className="mb-2 text-sm font-semibold">{cat.label} <span className="muted font-normal">({fs.length})</span></h3><ul className="space-y-2">{fs.map((f) => <CFItem key={f.id} f={f} pair={c.pairs.find((p) => p.id === f.pairId)} n={nums.get(f.id)} active={selected === f.id} onSelect={() => onSelect(f.id)} onUpdate={(p) => onUpdate(f.id, p)} onDelete={() => { if (confirm(`Delete “${f.title}”?`)) onDelete(f.id); }} />)}</ul></section>;
       })}
     </div>
   );
 }
 
-function CFItem({ f, n, active, onSelect, onUpdate, onDelete }: { f: CompareFinding; n?: number; active: boolean; onSelect: () => void; onUpdate: (p: Partial<CompareFinding>) => void; onDelete: () => void }) {
+function CFItem({ f, pair, n, active, onSelect, onUpdate, onDelete }: { f: CompareFinding; pair?: Comparison['pairs'][number]; n?: number; active: boolean; onSelect: () => void; onUpdate: (p: Partial<CompareFinding>) => void; onDelete: () => void }) {
   const [open, setOpen] = useState(false);
   const [comment, setComment] = useState('');
   const [note, setNote] = useState(f.note);
@@ -219,6 +219,7 @@ function CFItem({ f, n, active, onSelect, onUpdate, onDelete }: { f: CompareFind
       </button>
       {open && (
         <div className="space-y-3 border-t border-slate-200 p-3 text-sm dark:border-slate-700">
+          {pair && (f.regionBefore || f.regionAfter) && <RegionCompare size="lg" beforeFileId={pair.beforeFileId} afterFileId={pair.afterFileId} regionBefore={f.regionBefore} regionAfter={f.regionAfter} />}
           <div><label htmlFor={`ti-${f.id}`} className="text-xs font-semibold">Title</label><input id={`ti-${f.id}`} className="input mt-1 py-1.5" defaultValue={f.title} onBlur={(e) => e.target.value.trim() && e.target.value !== f.title && onUpdate({ title: e.target.value.trim() })} /></div>
           <div><div className="text-xs font-semibold">{originLabel[f.origin]}</div><p>{f.observation}</p></div>
           <div className="grid gap-2 sm:grid-cols-2">

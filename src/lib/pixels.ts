@@ -12,7 +12,7 @@ export function imageData(img: HTMLImageElement, maxEdge = 0) {
 }
 
 interface Bucket { n: number; r: number; g: number; b: number }
-function cluster(data: Uint8ClampedArray, step = 1) {
+export function cluster(data: Uint8ClampedArray, step = 1) {
   const m = new Map<number, Bucket>();
   for (let i = 0; i < data.length; i += 4 * step) {
     if (data[i + 3] < 128) continue;
@@ -127,4 +127,17 @@ export async function diffMask(beforeId: string, afterId: string) {
   }
   x.putImageData(out, 0, 0);
   return ca.toDataURL('image/png');
+}
+
+/** Crop of a normalised region, scaled so its long edge is at most `maxEdge` (or to an exact size when w and h are given). */
+export function cropCanvas(img: HTMLImageElement, r: Region, maxEdge = 240, size?: { w: number; h: number }) {
+  const sx = r.x * img.naturalWidth, sy = r.y * img.naturalHeight, sw = Math.max(1, r.w * img.naturalWidth), sh = Math.max(1, r.h * img.naturalHeight);
+  const k = Math.min(1, maxEdge / Math.max(sw, sh));
+  const c = document.createElement('canvas');
+  c.width = size?.w ?? Math.max(1, Math.round(sw * k)); c.height = size?.h ?? Math.max(1, Math.round(sh * k));
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  return c;
 }

@@ -1,19 +1,16 @@
-import { pixelDiff } from './pixels';
+import { cropCanvas, pixelDiff } from './pixels';
+import { loadImage } from './files';
+import { describeRegion, mergeRegions, whereIs } from './regionDescribe';
 import { getState, notify, saveComparison } from './store';
 import type { Comparison, Region } from './types';
 import { uid } from './util';
 import { screenPixels, scaleNote, type ProgressStep, type StepState } from './auditEngine';
 import { comparisonHeuristicFindings } from './heuristicFindings';
 
-/** Describe where a change region sits on the screen, e.g. "Top left", "Middle". */
-function where(r: Region) {
-  const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
-  const v = cy < 1 / 3 ? 'Top' : cy < 2 / 3 ? 'Middle' : 'Bottom';
-  const h = cx < 1 / 3 ? 'left' : cx < 2 / 3 ? 'centre' : 'right';
-  return v === 'Middle' && h === 'centre' ? 'Centre' : `${v} ${h}`;
-}
-
 const MAX_REGIONS = 12;
+/** Changed areas smaller than this share of the screen are summarised instead of listed. */
+const MIN_AREA = 0.0015;
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
 /** Share of region a covered by region b. */
 function overlap(a: Region, b: Region) {
@@ -36,6 +33,7 @@ export async function runComparison(id: string, onProgress: (p: ProgressStep[]) 
   await saveComparison(c);
 
   upd('diff', 'running');
+  const busy = new Map<string, Region[]>();
   let failed = '';
   for (const p of c.pairs) {
     const b = c.before.find((s) => s.fileId === p.beforeFileId)!;
@@ -47,16 +45,33 @@ export async function runComparison(id: string, onProgress: (p: ProgressStep[]) 
           observation: `${p.diff.percent.toFixed(2)}% of compared pixels differ.`, implication: '', considerations: '', confidence: 'high' });
         continue;
       }
-      const regions = p.diff.regions.slice(0, MAX_REGIONS);
-      regions.forEach((r, i) => c.findings.push({
-        ...base, id: uid('cf_'), title: `Changed area — ${where(r).toLowerCase()}`, classification: 'requires-review', location: where(r),
-        regionBefore: r, regionAfter: p.diff!.comparable ? r : null,
-        observation: `A changed area covering about ${(r.w * r.h * 100).toFixed(1)}% of the screen (${Math.round(r.w * 100)}% wide × ${Math.round(r.h * 100)}% tall).${p.diff!.sizeNote ? ' ' + p.diff!.sizeNote : ''}`,
-        implication: '', considerations: 'Look at this area in the side-by-side or slider view, then classify the change and record why it was made.',
-        confidence: p.diff!.comparable ? 'high' : 'low',
-      }));
-      if (p.diff.regions.length > MAX_REGIONS) c.findings.push({ ...base, id: uid('cf_'), title: `${p.diff.regions.length - MAX_REGIONS} smaller changed area(s) on “${b.name}”`, classification: 'requires-review', location: 'Various', regionBefore: null, regionAfter: null,
-        observation: `${p.diff.percent.toFixed(2)}% of pixels differ overall. The smaller areas are shown in the Difference view.`, implication: '', considerations: '', confidence: 'medium' });
+      // Merge boxes that belong to one change; tiny specks (anti-aliasing, 1px shifts) are summarised, not listed.
+      const merged = mergeRegions(p.diff.regions);
+      const major = merged.filter((r) => r.w * r.h >= MIN_AREA);
+      const minor = merged.length - major.length;
+      const shown = (major.length ? major : merged).slice(0, MAX_REGIONS);
+      const [imgB, imgA] = await Promise.all([loadImage(p.beforeFileId), loadImage(p.afterFileId)]);
+      const imageAreas: Region[] = [];
+      busy.set(p.id, imageAreas);
+      for (const r of shown) {
+        const where = whereIs(r);
+        const size = `About ${(r.w * r.h * 100).toFixed(1)}% of the screen (${Math.round(r.w * 100)}% wide × ${Math.round(r.h * 100)}% tall).`;
+        if (!p.diff.comparable) {
+          c.findings.push({ ...base, id: uid('cf_'), title: `Changed area — ${where}`, classification: 'requires-review', location: cap(where), regionBefore: r, regionAfter: null,
+            observation: `${size} ${p.diff.sizeNote}`, implication: '', considerations: 'The screens have different proportions, so this area could not be described. Compare it in the side-by-side view.', confidence: 'low' });
+          continue;
+        }
+        const cb = cropCanvas(imgB, r, 160), ca = cropCanvas(imgA, r, 160, { w: cb.width, h: cb.height });
+        const px = (cv: HTMLCanvasElement) => ({ data: cv.getContext('2d')!.getImageData(0, 0, cv.width, cv.height).data, w: cv.width, h: cv.height });
+        const d = describeRegion(px(cb), px(ca), where);
+        if (d.image) imageAreas.push(r);
+        c.findings.push({ ...base, id: uid('cf_'), title: d.title, classification: d.classification, category: d.category, location: cap(where), regionBefore: r, regionAfter: r,
+          beforeState: d.beforeState, afterState: d.afterState, observation: `${d.observation} ${size}`, implication: '',
+          considerations: 'Compare the before and after thumbnails, then confirm the classification and add why it changed.', confidence: d.confidence });
+      }
+      const rest = merged.length - shown.length;
+      if (rest > 0) c.findings.push({ ...base, id: uid('cf_'), title: `${rest} small changed area(s) on “${b.name}”`, classification: 'neutral', location: 'Various', regionBefore: null, regionAfter: null,
+        observation: `${rest} tiny area(s)${minor ? ' (each under 0.15% of the screen)' : ''} also differ, often anti-aliasing or 1px shifts. ${p.diff.percent.toFixed(2)}% of pixels differ overall. See them in the Difference view.`, implication: '', considerations: '', confidence: 'medium' });
     } catch (e) { p.diff = undefined; failed = (e as Error).message; }
   }
   if (failed) upd('diff', 'failed', failed);
@@ -70,11 +85,15 @@ export async function runComparison(id: string, onProgress: (p: ProgressStep[]) 
       const b = c.before.find((s) => s.fileId === p.beforeFileId)!, a = c.after.find((s) => s.fileId === p.afterFileId)!;
       const A = await screenPixels(b.fileId, b.scale), B = await screenPixels(a.fileId, a.scale);
       const note = b.scale === a.scale ? scaleNote(b.scale) : `Original: ${scaleNote(b.scale)} Updated: ${scaleNote(a.scale)}`;
-      const found = comparisonHeuristicFindings(p.id, A, B, note);
+      // Photos and gradients break into many flat bands for the element detector; inside an area already
+      // described as an image change, those bands are noise.
+      const images = busy.get(p.id) ?? [];
+      const inImage = (r: Region | null) => !!r && images.some((im) => overlap(r, im) > 0.7);
+      const found = comparisonHeuristicFindings(p.id, A, B, note).filter((f) => !/^(New|Removed) /.test(f.title) || !(inImage(f.regionAfter) || inImage(f.regionBefore)));
       elementCount += found.length;
       // A changed area that an element change already explains is dropped, so each change appears once in the callouts.
       const explained = found.flatMap((f) => [f.regionBefore, f.regionAfter]).filter((r): r is Region => !!r);
-      c.findings = c.findings.filter((f) => f.pairId !== p.id || f.origin !== 'pixel-diff' || !f.regionBefore || !explained.some((r) => overlap(f.regionBefore!, r) > 0.5));
+      c.findings = c.findings.filter((f) => f.pairId !== p.id || f.origin !== 'pixel-diff' || !f.regionBefore || images.includes(f.regionBefore) || !explained.some((r) => overlap(f.regionBefore!, r) > 0.5 || overlap(r, f.regionBefore!) > 0.7));
       c.findings.push(...found);
     } catch (e) { failed = failed || (e as Error).message; }
   }

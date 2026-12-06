@@ -1,6 +1,8 @@
 import { ImageOff, Trash2, Upload } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ACCEPT_DESIGNS, fileUrl, importDesignFiles } from '../lib/files';
+import { ACCEPT_DESIGNS, fileUrl, importDesignFiles, loadImage } from '../lib/files';
+import { cropCanvas } from '../lib/pixels';
+import { padRegion } from '../lib/regionDescribe';
 import type { Region, StoredFile } from '../lib/types';
 import { cx } from '../lib/util';
 import { Alert, Spinner } from './ui';
@@ -99,4 +101,45 @@ export function FileTile({ fileId, name, meta, onRemove, onReplace, children }: 
       </div>
     </li>
   );
+}
+
+/** Data URL of a region cropped from a stored design (with some surrounding context and the exact area outlined). */
+function useCrop(fileId: string, r: Region | null, maxEdge: number) {
+  const [u, setU] = useState<string | null | undefined>(undefined);
+  const key = r ? `${r.x},${r.y},${r.w},${r.h}` : '';
+  useEffect(() => {
+    let on = true; setU(undefined);
+    if (!r) { setU(null); return; }
+    loadImage(fileId).then((img) => {
+      const p = padRegion(r, 0.2, 0.015);
+      const c = cropCanvas(img, p, maxEdge);
+      const ctx = c.getContext('2d')!;
+      const sx = c.width / p.w, sy = c.height / p.h;
+      ctx.setLineDash([4, 3]); ctx.lineWidth = 1.5; ctx.strokeStyle = '#d97706';
+      ctx.strokeRect((r.x - p.x) * sx, (r.y - p.y) * sy, r.w * sx, r.h * sy);
+      if (on) setU(c.toDataURL('image/png'));
+    }).catch(() => on && setU(null));
+    return () => { on = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fileId, key, maxEdge]);
+  return u;
+}
+
+/** Before and after crops of one changed area, side by side. */
+export function RegionCompare({ beforeFileId, afterFileId, regionBefore, regionAfter, size = 'sm' }: {
+  beforeFileId: string; afterFileId: string; regionBefore: Region | null; regionAfter: Region | null; size?: 'sm' | 'lg';
+}) {
+  const edge = size === 'lg' ? 480 : 240;
+  const b = useCrop(beforeFileId, regionBefore ?? regionAfter, edge);
+  const a = useCrop(afterFileId, regionAfter ?? regionBefore, edge);
+  if (!regionBefore && !regionAfter) return null;
+  const pane = (label: string, u: string | null | undefined, missing: boolean) => (
+    <figure className="min-w-0">
+      <figcaption className="mb-0.5 text-[10px] font-medium tracking-wide text-slate-500 uppercase dark:text-slate-400">{label}</figcaption>
+      <div className={cx('checker flex items-center justify-center overflow-hidden rounded border border-slate-200 dark:border-slate-700', size === 'lg' ? 'h-40' : 'h-20')}>
+        {u ? <img src={u} alt={`${label}: the changed area${missing ? ' (not present in this version)' : ''}`} className="max-h-full max-w-full object-contain" /> : u === null ? <span className="muted text-[10px]">Not available</span> : <span className="muted text-[10px]">Loading…</span>}
+      </div>
+    </figure>
+  );
+  return <div className="grid grid-cols-2 gap-2">{pane('Before', b, !regionBefore)}{pane('Now', a, !regionAfter)}</div>;
 }

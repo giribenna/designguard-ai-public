@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { CALLOUT, CLASS_ORDER, layoutCallouts, type Callout } from '../lib/callouts';
 import { COMPARE_CATEGORIES, type Classification, type CompareFinding, type Comparison, type Region } from '../lib/types';
 import { cx, uid } from '../lib/util';
-import { useFileUrl } from './media';
+import { RegionCompare, useFileUrl } from './media';
 import { Button, Spinner, Tabs } from './ui';
 
 interface Line { id: string; x1: number; y1: number; x2: number; y2: number; color: string }
@@ -68,7 +68,7 @@ export function CalloutBoard({ c, pairId, selected, onSelect, onUpdate, onAdd, o
   }
 
   const counts = CLASS_ORDER.map((k) => [k, items.filter((i) => i.f.classification === k).length] as const).filter(([, n]) => n > 0);
-  const card = (it: Callout) => <CalloutCard key={it.f.id} it={it} active={selected === it.f.id} onClick={() => onSelect(selected === it.f.id ? null : it.f.id)} refFn={(el) => { if (el) cards.current.set(it.f.id, el); else cards.current.delete(it.f.id); }} />;
+  const card = (it: Callout) => <CalloutCard key={it.f.id} it={it} pair={pair} active={selected === it.f.id} onClick={() => onSelect(selected === it.f.id ? null : it.f.id)} refFn={(el) => { if (el) cards.current.set(it.f.id, el); else cards.current.delete(it.f.id); }} />;
 
   return (
     <div>
@@ -127,12 +127,12 @@ export function CalloutBoard({ c, pairId, selected, onSelect, onUpdate, onAdd, o
           <ol className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{unpinned.map(card)}</ol>
         </div>
       )}
-      {sel && <CalloutEditor key={sel.f.id} it={sel} onUpdate={(p) => onUpdate(sel.f.id, p)} onClose={() => onSelect(null)} onDelete={() => { if (confirm(`Delete callout ${sel.n}, “${sel.f.title}”?`)) { onDelete(sel.f.id); onSelect(null); } }} />}
+      {sel && <CalloutEditor key={sel.f.id} it={sel} pair={pair} onUpdate={(p) => onUpdate(sel.f.id, p)} onClose={() => onSelect(null)} onDelete={() => { if (confirm(`Delete callout ${sel.n}, “${sel.f.title}”?`)) { onDelete(sel.f.id); onSelect(null); } }} />}
     </div>
   );
 }
 
-function CalloutCard({ it, active, onClick, refFn }: { it: Callout; active: boolean; onClick: () => void; refFn: (el: HTMLLIElement | null) => void }) {
+function CalloutCard({ it, pair, active, onClick, refFn }: { it: Callout; pair: Comparison['pairs'][number]; active: boolean; onClick: () => void; refFn: (el: HTMLLIElement | null) => void }) {
   const m = CALLOUT[it.f.classification], f = it.f;
   const note = f.note || f.implication;
   return (
@@ -151,13 +151,14 @@ function CalloutCard({ it, active, onClick, refFn }: { it: Callout; active: bool
             <dt className="pt-px text-[10px] font-medium tracking-wide text-slate-500 uppercase">After</dt><dd className="text-slate-800 dark:text-slate-200">{f.afterState || '—'}</dd>
           </dl>
         ) : <p className="muted mt-2 text-xs">{f.observation}</p>}
+        {f.origin !== 'manual' && (f.regionBefore || f.regionAfter) && <div className="mt-2"><RegionCompare beforeFileId={pair.beforeFileId} afterFileId={pair.afterFileId} regionBefore={f.regionBefore} regionAfter={f.regionAfter} /></div>}
         {note && <p className="mt-2 text-[11px] text-slate-500 italic dark:text-slate-400">{note}</p>}
       </button>
     </li>
   );
 }
 
-function CalloutEditor({ it, onUpdate, onClose, onDelete }: { it: Callout; onUpdate: (p: Partial<CompareFinding>) => void; onClose: () => void; onDelete: () => void }) {
+function CalloutEditor({ it, pair, onUpdate, onClose, onDelete }: { it: Callout; pair: Comparison['pairs'][number]; onUpdate: (p: Partial<CompareFinding>) => void; onClose: () => void; onDelete: () => void }) {
   const f = it.f;
   const blur = (k: 'title' | 'beforeState' | 'afterState' | 'note') => (e: { target: { value: string } }) => { if (e.target.value !== f[k]) onUpdate({ [k]: e.target.value }); };
   return (
@@ -169,6 +170,7 @@ function CalloutEditor({ it, onUpdate, onClose, onDelete }: { it: Callout; onUpd
           <Button size="sm" variant="ghost" onClick={onClose} aria-label="Close editor"><X className="size-4" /></Button>
         </div>
       </div>
+      {(f.regionBefore || f.regionAfter) && <div className="mb-3"><RegionCompare size="lg" beforeFileId={pair.beforeFileId} afterFileId={pair.afterFileId} regionBefore={f.regionBefore} regionAfter={f.regionAfter} /></div>}
       <div className="grid gap-3 md:grid-cols-2">
         <div className="md:col-span-2"><label htmlFor="ce-t" className="text-xs font-semibold">Title (what this element is)</label><input id="ce-t" className="input mt-1" defaultValue={f.title} onBlur={blur('title')} placeholder="e.g. Primary CTA" /></div>
         <div><label htmlFor="ce-c" className="text-xs font-semibold">Classification</label>
