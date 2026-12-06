@@ -125,7 +125,7 @@ export async function storeBase64Png(b64: string, name: string, origin: StoredFi
 
 export function toScreen(f: StoredFile): Screen {
   // SVGs are rendered at a known scale, so their CSS size is exact.
-  const scale = f.svgScale ? Math.round(f.svgScale * 100) / 100 : f.width >= 2000 ? 2 : 1;
+  const scale = (f.svgScale ? Math.min(3, Math.max(1, Math.round(f.svgScale))) : f.width >= 2000 ? 2 : 1) as 1 | 2 | 3;
   return { fileId: f.id, name: f.name, width: f.width, height: f.height, scale };
 }
 
