@@ -1,0 +1,95 @@
+# DesignGuard — Standalone
+
+An offline design audit and design comparison app that runs entirely in your browser.
+**No AI, no server, no account, no internet needed after the first visit.** Your designs never leave your device.
+
+- **Design Audit**: *"Is my design following the required guidelines?"* Upload PNG/JPG/PDF screens and get measured checks plus a guided checklist of WCAG 2.2, Nielsen Norman heuristics, UX best practices and your organisation's own rules.
+- **Design Comparison Studio**: *"What changed between my designs?"* Upload before/after screens. Changed areas are detected automatically, you review them side by side or with a slider, overlay or difference view, and you classify each change.
+
+---
+
+## Use it
+
+Open the published link (see *Publish on GitHub Pages* below). It looks like `https://YOUR-USERNAME.github.io/REPO-NAME/`.
+
+**Install it as an app (recommended):** in Chrome or Edge, click the **install icon** at the right of the address bar, or go to menu → *Cast, save and share* → *Install page as app*. DesignGuard then gets its own icon and window, and works with no internet connection.
+
+Your work is saved in that browser on that computer. To share results, download a PDF report.
+
+---
+
+## What it does
+
+| Feature | How it works |
+|---|---|
+| Upload designs | PNG, JPG and PDF (PDF pages are split into screens). Stored only in your browser. |
+| Measured checks | Image resolution, viewport size, and dominant colours compared with your organisation's palette (any hex colours written in your colour rules). |
+| Guideline checklist | Every guideline in scope is listed. Mark each one **Pass**, **Issue found** or **Not applicable**. Issues open a form to log a finding with severity and a recommendation. |
+| Contrast inspector | Click the text colour, then the background, and get the exact WCAG contrast ratio. Failing results can be added as findings. |
+| Guideline library | 43 built-in generic guidelines, plus your own collections: add rules by hand, paste text, or import PDF / DOCX / TXT documents. |
+| Comparison | Pixel-by-pixel difference, with changed areas boxed. Views: side by side (synced scroll and zoom), slider, overlay, difference. Classify each change as Improvement / Potential regression / Neutral / Requires review, add notes, comments and pinned annotations. |
+| Reports | Separate PDF reports for audits and comparisons, downloaded to your computer. On devices that support it, **Share…** opens the system share menu (mail, Teams, etc.). |
+| History, projects, dashboard | Everything is searchable and organised by project. |
+
+## What it does *not* do
+
+- It does not automatically detect judgement-based problems such as weak visual hierarchy or unclear wording. Those are covered by the checklist, which you review yourself.
+- It does not test live websites, keyboard behaviour or screen readers. These can't be verified from images.
+- Data is not synced between browsers or computers.
+
+---
+
+## Publish on GitHub Pages (one time)
+
+1. Push this project to a GitHub repository.
+2. On GitHub, open the repository → **Settings** → **Pages**.
+3. Under **Build and deployment → Source**, choose **GitHub Actions**.
+4. Open the **Actions** tab. The *Deploy to GitHub Pages* workflow builds and publishes the app. If it ran before you changed the setting, click it → **Re-run all jobs**.
+5. When it shows a green tick, your app is live at `https://YOUR-USERNAME.github.io/REPO-NAME/`.
+
+From then on, every push to `main` republishes the app automatically.
+
+> **Private repositories:** GitHub Pages on a private repository needs a paid GitHub plan. On a free plan, make the repository **public**. Only the app code becomes visible; your designs and data never leave your browser.
+
+---
+
+## Run or change it on your computer (optional)
+
+Requires [Node.js](https://nodejs.org) 20 or newer.
+
+```powershell
+npm install
+```
+
+```powershell
+npm run dev
+```
+
+Open http://localhost:5173. To produce the publishable files in `dist/`:
+
+```powershell
+npm run build
+```
+
+```powershell
+npm run preview
+```
+
+`dist/` is a plain static website and can be hosted anywhere, or opened from any web server.
+
+## How it's built
+
+- React 19 + TypeScript + Tailwind CSS v4, built with Vite. Relative paths (`base: './'`) and hash-based routing, so it runs from any sub-folder, including GitHub Pages.
+- **Storage:** IndexedDB in the browser (`src/lib/db.ts`, `src/lib/store.ts`).
+- **Offline:** a service worker is generated at build time with the exact list of built files (`sw-template.js` + the plugin in `vite.config.ts`). The whole app is cached on the first visit.
+- **Analysis:** WCAG contrast and CIE ΔE colour matching (`src/lib/color.ts`), pixel difference with connected change regions (`src/lib/pixels.ts`), audit and comparison pipelines (`src/lib/auditEngine.ts`, `src/lib/compareEngine.ts`).
+- **Files:** pdf.js (PDF pages and text), mammoth (DOCX), jsPDF (reports).
+- **Icons:** `npm run icons` regenerates the PNG app icons from code (`scripts/make-icons.mjs`).
+
+## Known limitations
+
+- Pixel-sampled contrast can be affected by anti-aliasing, gradients or images behind text. Confirm with your design tokens.
+- Pixel comparison works best when both screens have the same size. Mark pairs whose viewport intentionally differs.
+- Guideline document import picks out rule-like lines (bullets, "must/should" statements). Use the review step to correct it. Scanned PDFs contain no text to import.
+- Clearing the browser's site data deletes your work. Settings → *Protect my data* asks the browser to keep it.
+- The main JavaScript bundle is large (~1.3 MB, mostly pdf.js and jsPDF). It is cached after the first visit.
