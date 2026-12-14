@@ -16,6 +16,9 @@ import { AuditHistory, ComparisonHistory } from './pages/History';
 import Projects, { ProjectDetail } from './pages/Projects';
 import Reports from './pages/Reports';
 import Settings from './pages/Settings';
+import UsabilityHome from './pages/UsabilityHome';
+import UsabilityNew from './pages/UsabilityNew';
+import UsabilityResults from './pages/UsabilityResults';
 import Welcome from './pages/Welcome';
 
 function useTheme() {
@@ -31,7 +34,7 @@ function useTheme() {
 function Root() {
   const s = useStore((x) => x.settings);
   if (!s.onboarded) return <Navigate to="/welcome" replace />;
-  return <Navigate to={s.lastWorkspace === 'audit' ? '/audit' : s.lastWorkspace === 'compare' ? '/compare' : '/dashboard'} replace />;
+  return <Navigate to={s.lastWorkspace === 'audit' ? '/audit' : s.lastWorkspace === 'compare' ? '/compare' : s.lastWorkspace === 'usability' ? '/usability' : '/dashboard'} replace />;
 }
 
 export default function App() {
@@ -51,6 +54,9 @@ export default function App() {
           <Route path="/compare" element={<CompareHome />} />
           <Route path="/compare/new" element={<CompareNew />} />
           <Route path="/compare/:id" element={<CompareResults />} />
+          <Route path="/usability" element={<UsabilityHome />} />
+          <Route path="/usability/new" element={<UsabilityNew />} />
+          <Route path="/usability/:id" element={<UsabilityResults />} />
           <Route path="/projects" element={<Projects />} />
           <Route path="/projects/:id" element={<ProjectDetail />} />
           <Route path="/guidelines" element={<Guidelines />} />

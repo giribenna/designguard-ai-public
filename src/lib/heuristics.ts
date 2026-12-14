@@ -57,6 +57,8 @@ export interface ScreenModel {
   lines: TextLine[];
   blocks: Block[];
   targets: Block[]; // blocks that look like buttons / chips / icon buttons
+  /** Small solid shapes on their own (status dots, bullets) with their colour. */
+  marks?: { box: Box; colour: RGB }[];
 }
 
 export interface AnalyseOptions {
@@ -277,6 +279,7 @@ export function analyseScreen(px: Pixels, opts: AnalyseOptions): ScreenModel {
   });
 
   const lines: TextLine[] = [];
+  const marks: { box: Box; colour: RGB }[] = [];
   for (const all of groups.values()) {
     // Drop height outliers (e.g. the anti-aliased edge of an adjacent rounded badge).
     const medH = percentile(all.map((g) => g.y1 - g.y0 + 1), 0.5);
@@ -288,6 +291,12 @@ export function analyseScreen(px: Pixels, opts: AnalyseOptions): ScreenModel {
     const x1 = Math.max(...gs.map((g) => g.x1));
     const y1 = Math.max(...gs.map((g) => g.y1));
     const box = { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+    if (gs.length === 1 && box.w / box.h > 0.6 && box.w / box.h < 1.6 && Math.max(box.w, box.h) * toCss >= 4 && Math.max(box.w, box.h) * toCss <= 24 && gs[0].n / (box.w * box.h) >= 0.55) {
+      // A solid dot or small shape on its own: keep its colour for the colour-only-meaning check.
+      const c: RGB = [0, 0, 0]; let n = 0;
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const p = y * W + x; if (isInk(p)) { c[0] += rgb[p * 3]; c[1] += rgb[p * 3 + 1]; c[2] += rgb[p * 3 + 2]; n++; } }
+      if (n) marks.push({ box, colour: [c[0] / n, c[1] / n, c[2] / n] });
+    }
     if (gs.length < 2 && box.w < 2.5 * box.h) continue;
     if (box.w < 1.2 * box.h) continue;
     if (box.h * toCss > 160) continue;
@@ -362,7 +371,7 @@ export function analyseScreen(px: Pixels, opts: AnalyseOptions): ScreenModel {
     return !b.pageWide && b.hasContent && wc <= 480 && hc <= 96 && wc / hc <= 20 && hc / wc <= 3;
   });
 
-  return { width: W, height: H, toCss, pageBg, lines, blocks, targets };
+  return { width: W, height: H, toCss, pageBg, lines, blocks, targets, marks };
 }
 
 // ---------- Audit-level evaluations ----------

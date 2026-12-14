@@ -4,7 +4,9 @@ import { loadImage } from './files';
 import { cropCanvas } from './pixels';
 import { padRegion } from './regionDescribe';
 import { getState, saveReport } from './store';
-import { AUDIT_CATEGORIES, COMPARE_CATEGORIES, SEVERITIES, originLabel, type Audit, type Comparison, type Region, type Report } from './types';
+import { AUDIT_CATEGORIES, COMPARE_CATEGORIES, SEVERITIES, originLabel, type Audit, type Comparison, type Rating, type Region, type Report, type Severity, type UsabilityIssue, type UsabilityReview } from './types';
+import { HEURISTICS, HEURISTIC_CITATION, PATTERNS, RATING_SHORT, USABILITY_CHECKS } from './usabilityRules';
+import { BAND, overallScore, screenScore, bandFor } from './usabilityScore';
 import { fmtDate, uid } from './util';
 
 // jsPDF's built-in fonts are Latin-1 only; normalise typographic characters.
@@ -13,6 +15,8 @@ const t = (s: string) => String(s ?? '').replace(/ΔE|[“”‘’–—…≥�
 
 const SEV_RGB: Record<string, [number, number, number]> = { critical: [185, 28, 28], high: [194, 65, 12], medium: [180, 83, 9], low: [3, 105, 161], info: [71, 85, 105] };
 const CLS_RGB = Object.fromEntries(CLASS_ORDER.map((k) => [k, CALLOUT[k].rgb])) as Record<string, [number, number, number]>;
+const HEAT_RGB: Record<string, [number, number, number]> = { critical: [220, 38, 38], high: [234, 88, 12], medium: [245, 158, 11], low: [234, 179, 8], info: [59, 130, 246] };
+const HEAT_A: Record<string, number> = { critical: 0.75, high: 0.65, medium: 0.55, low: 0.45, info: 0.3 };
 const tint = (c: [number, number, number], a = 0.88): [number, number, number] => c.map((v) => Math.round(v + (255 - v) * a)) as [number, number, number];
 
 class Doc {
@@ -225,6 +229,39 @@ class Doc {
     return true;
   }
 
+  /** Screen with a heat overlay (where issues cluster, by severity) and numbered boxes. */
+  async heatImage(fileId: string, items: { region: Region; severity: Severity; n: number }[], maxW: number, maxH: number) {
+    const img = await loadImage(fileId).catch(() => null);
+    if (!img) { this.p('(image not available on this device)'); return; }
+    const k = Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight);
+    const w = img.naturalWidth * k, h = img.naturalHeight * k;
+    const c = document.createElement('canvas'); const sc = Math.min(2, 1200 / img.naturalWidth);
+    c.width = Math.round(img.naturalWidth * sc); c.height = Math.round(img.naturalHeight * sc);
+    const ctx = c.getContext('2d')!; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(img, 0, 0, c.width, c.height);
+    ctx.globalCompositeOperation = 'multiply';
+    for (const it of items) {
+      const r = it.region, [cr, cg, cb] = HEAT_RGB[it.severity];
+      const cx0 = (r.x + r.w / 2) * c.width, cy0 = (r.y + r.h / 2) * c.height;
+      const rx = Math.max(r.w * 0.9, 0.05) * c.width, ry = Math.max(r.h * 0.9, 0.035) * c.height;
+      ctx.save(); ctx.translate(cx0, cy0); ctx.scale(1, ry / rx);
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+      g.addColorStop(0, `rgba(${cr},${cg},${cb},${HEAT_A[it.severity]})`); g.addColorStop(1, `rgba(${cr},${cg},${cb},0)`);
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, rx, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    for (const it of items) {
+      const r = it.region, rad = Math.max(9, c.width / 90);
+      ctx.strokeStyle = 'rgba(15,23,42,0.55)'; ctx.lineWidth = Math.max(1.5, c.width / 500); ctx.setLineDash([6, 4]); ctx.strokeRect(r.x * c.width, r.y * c.height, r.w * c.width, r.h * c.height); ctx.setLineDash([]);
+      const bx = Math.min(c.width - rad - 1, Math.max(rad + 1, r.x * c.width)), by = Math.min(c.height - rad - 1, Math.max(rad + 1, r.y * c.height));
+      ctx.fillStyle = '#0f172a'; ctx.strokeStyle = '#fff'; ctx.lineWidth = Math.max(1.5, rad / 6); ctx.beginPath(); ctx.arc(bx, by, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fff'; ctx.font = `bold ${rad * 1.1}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(it.n), bx, by + 0.5);
+    }
+    this.ensure(h + 6);
+    this.pdf.addImage(c.toDataURL('image/jpeg', 0.82), 'JPEG', this.M, this.y, w, h);
+    this.pdf.setDrawColor(203, 213, 225).rect(this.M, this.y, w, h);
+    this.y += h + 10;
+  }
+
   footer() {
     const n = this.pdf.getNumberOfPages();
     for (let i = 1; i <= n; i++) {
@@ -370,9 +407,123 @@ export async function comparisonPdf(c: Comparison): Promise<Blob> {
   return d.pdf.output('blob');
 }
 
-export async function createReport(kind: 'audit' | 'comparison', source: Audit | Comparison): Promise<Report> {
-  const blob = kind === 'audit' ? await auditPdf(source as Audit) : await comparisonPdf(source as Comparison);
-  const r: Report = { id: uid('rep_'), kind, sourceId: source.id, title: `${source.name} – ${kind === 'audit' ? 'Audit' : 'Comparison'} report`, createdAt: Date.now(), updatedAt: Date.now(), blob, size: blob.size, emails: [] };
+export async function usabilityPdf(u: UsabilityReview): Promise<Blob> {
+  const s = getState();
+  const d = new Doc(u.name);
+  d.p('USABILITY CHECK REPORT', { size: 9, bold: true, color: [15, 118, 110] });
+  d.h1(u.name);
+  d.p(`Generated ${fmtDate(Date.now())}${s.settings.reportOrg ? ` for ${s.settings.reportOrg}` : ''} by ${s.settings.displayName}`, { color: [100, 116, 139] });
+  const issues: UsabilityIssue[] = [...u.issues].sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) || u.screens.findIndex((x) => x.fileId === a.screenFileId) - u.screens.findIndex((x) => x.fileId === b.screenFileId));
+  const num = new Map(issues.map((x, i) => [x.id, i + 1]));
+  const open = issues.filter((i) => i.status === 'open');
+  const overall = overallScore(u);
+
+  d.h2('1. Summary');
+  if (overall != null) d.p(`Usability risk score: ${overall}/100 (${BAND[bandFor(overall)].label}), the average across ${u.screens.length} screen(s). Higher means fewer risks found.`, { bold: true, color: BAND[bandFor(overall)].rgb, size: 11 });
+  d.p(`${open.length} open issue(s): ${open.filter((i) => i.origin === 'automatic').length} from automatic checks and ${open.filter((i) => i.origin === 'reviewer').length} pinned by the reviewer. ${open.filter((i) => i.source === 'organisation').length} relate to organisation rules.`);
+  d.p('The score summarises risks found in the design and the reviewer\'s heuristic ratings. It does not predict whether real people will succeed with the design; only testing with users can show that.', { size: 8.5, color: [100, 116, 139] });
+  d.ensure(30 + u.screens.length * 14);
+  d.kv(u.screens.map((sc, i) => { const r = screenScore(u, sc.fileId); return [`Screen ${i + 1}`, `${sc.name}: ${r.score}/100 ${BAND[r.band].label} | ${r.openIssues} open issue(s) | ${u.walkthrough ? `${r.rated}/${HEURISTICS.length} heuristics rated` : 'no walkthrough'} | automatic -${r.auto}, review -${r.review}`] as [string, string]; }));
+  d.bar(SEVERITIES.map((sv) => ({ label: sv[0].toUpperCase() + sv.slice(1), n: open.filter((f) => f.severity === sv).length, rgb: SEV_RGB[sv] })));
+
+  d.h2('2. Context and method');
+  d.kv([['Project', s.projects.find((p) => p.id === u.projectId)?.name ?? 'No project'], ['Task', u.task || '-'], ['Users and context', u.description || '-'], ['Screens (task order)', u.screens.map((x, i) => `${i + 1}. ${x.name} (${x.width}x${x.height}, ${x.scale}x)`).join('; ')], ['Checked', fmtDate(u.completedAt)]]);
+  d.h3('Generic rules (built in)');
+  for (const c of USABILITY_CHECKS.filter((c) => u.checks.includes(c.id))) d.p(`Automatic - ${c.name}: ${c.what} Source: ${c.citation}.`, { size: 8.5 });
+  if (u.walkthrough) d.p(`Heuristic walkthrough: ${HEURISTICS.length} heuristics rated per screen with Nielsen's severity scale 0-4. Source: ${HEURISTIC_CITATION}.`, { size: 8.5 });
+  if (u.patterns) d.p(`Pattern checklist: ${PATTERNS.length} checks for forms, navigation, feedback, empty states and errors (WCAG 2.2, Nielsen Norman Group).`, { size: 8.5 });
+  const org = u.ruleSnapshot.filter((r) => r.source === 'organisation');
+  d.h3(`Organisation rules (${org.length})`);
+  if (!org.length) d.p('None used.', { size: 8.5 });
+  for (const src of [...new Set(org.map((r) => r.citation))]) {
+    const rs = org.filter((r) => r.citation === src);
+    d.p(`${src}: ${rs.length} rule(s), ${rs.filter((r) => r.measure).length} checked automatically, ${rs.filter((r) => !r.measure).length} reviewed as a checklist.`, { size: 8.5 });
+  }
+  d.p('Automatic checks are estimates from image pixels (no AI). Organisation findings are internal requirements, not WCAG violations.', { size: 8, color: [100, 116, 139] });
+
+  d.ensure(260); d.h2('3. Screens: where issues cluster');
+  d.p('Heat shows open issues with a location: red is more severe, yellow less. Numbers match the issue list.', { size: 8.5, color: [100, 116, 139] });
+  for (const [i, sc] of u.screens.entries()) {
+    const fs = open.filter((f) => f.screenFileId === sc.fileId && f.region);
+    const r = screenScore(u, sc.fileId);
+    d.h3(`${i + 1}. ${sc.name} - ${r.score}/100 ${BAND[r.band].label}`, BAND[r.band].rgb);
+    await d.heatImage(sc.fileId, fs.map((f) => ({ region: f.region!, severity: f.severity, n: num.get(f.id)! })), d.W - 2 * d.M, 400);
+    if (fs.length) d.p(fs.map((f) => `${num.get(f.id)}. ${f.title}`).join('   '), { size: 8.5 });
+    const whole = open.filter((f) => f.screenFileId === sc.fileId && !f.region);
+    if (whole.length) d.p(`Applies to the whole screen: ${whole.map((f) => `${num.get(f.id)}. ${f.title}`).join('; ')}`, { size: 8.5 });
+  }
+
+  if (u.walkthrough) {
+    d.ensure(120); d.h2('4. Heuristic walkthrough');
+    d.p('Nielsen severity: 0 no problem, 1 cosmetic, 2 minor, 3 major, 4 catastrophe.', { size: 8.5, color: [100, 116, 139] });
+    for (const [i, sc] of u.screens.entries()) {
+      d.h3(`${i + 1}. ${sc.name}`);
+      for (const h of HEURISTICS) {
+        const r = u.ratings.find((x) => x.screenFileId === sc.fileId && x.heuristicId === h.id);
+        d.p(`${h.n}. ${h.name}: ${r?.rating == null ? 'not rated' : `${r.rating} - ${RATING_SHORT[r.rating as Rating]}`}${r?.note ? `. ${r.note}` : ''}`, { size: 8.5, color: r?.rating && r.rating >= 3 ? [185, 28, 28] : [51, 65, 85] });
+      }
+    }
+  }
+
+  const manual = u.ruleSnapshot.filter((r) => !r.measure);
+  d.ensure(100); d.h2('5. Rules checklist');
+  if (!u.ruleSnapshot.length) d.p('No checklist rules were in scope.');
+  for (const [st, label] of [['issue', 'Issue found'], ['pass', 'Pass'], ['na', 'Not applicable'], ['not-reviewed', 'Not reviewed']] as const) {
+    const items = manual.filter((r) => (u.ruleReviews.find((x) => x.ruleId === r.id)?.status ?? 'not-reviewed') === st);
+    if (!items.length) continue;
+    d.h3(`${label} (${items.length})`);
+    d.p(items.map((r) => `${r.name} [${r.citation}]`).join('; '), { size: 8.5 });
+  }
+  const auto = u.ruleSnapshot.filter((r) => r.measure);
+  if (auto.length) {
+    d.h3(`Checked automatically (${auto.length})`);
+    for (const r of auto) { const n = open.filter((i) => i.ruleId === r.id).length; d.p(`${n ? 'Issues' : 'Pass'} - ${r.name} [${r.citation}] - ${r.measure}${n ? ` (${n} open)` : ''}`, { size: 8.5 }); }
+  }
+
+  d.ensure(100); d.h2('6. Task flow');
+  d.p(u.task ? `Task: ${u.task}` : 'No task was described.');
+  const fl: Record<string, string> = { unset: 'Not checked', clear: 'Clear', unsure: 'Unsure', confusing: 'Confusing', blocked: 'Blocked' };
+  d.kv(u.flow.filter((f) => u.screens.some((x) => x.fileId === f.screenFileId)).map((f, i) => [`Step ${i + 1}`, `${u.screens.find((x) => x.fileId === f.screenFileId)?.name}: ${fl[f.status]}${f.note ? ` - ${f.note}` : ''}`] as [string, string]));
+
+  d.ensure(100); d.h2('7. 5-second tests');
+  if (!u.fiveSecond.length) d.p('No 5-second tests were recorded.');
+  for (const sc of u.screens) {
+    const rs = u.fiveSecond.filter((r) => r.screenFileId === sc.fileId); if (!rs.length) continue;
+    d.h3(`${sc.name} - ${rs.length} participant(s)${u.intents[sc.fileId] ? `. Intended takeaway: ${u.intents[sc.fileId]}` : ''}`);
+    const m: Record<string, string> = { unset: 'not compared', yes: 'matches intent', partly: 'partly matches', no: "doesn't match" };
+    for (const r of rs) d.p(`${r.participant || 'Anonymous'} (${r.seconds}s, ${m[r.match]}): remembered "${r.remember || '-'}"; thinks it is for "${r.purpose || '-'}"; would click "${r.firstClick || '-'}".`, { size: 8.5 });
+  }
+
+  d.ensure(260); d.h2('8. Issues and recommendations');
+  if (!issues.length) d.p('No issues were recorded.');
+  const imgs = new Map<string, HTMLImageElement | null>();
+  const imgFor = async (id: string) => { if (!imgs.has(id)) imgs.set(id, await loadImage(id).catch(() => null)); return imgs.get(id)!; };
+  for (const f of issues) {
+    const n = num.get(f.id)!;
+    d.ensure(f.region ? 215 : 80);
+    d.h3(`${n}. [${f.severity.toUpperCase()}] ${f.title}`, SEV_RGB[f.severity]);
+    d.p(`${f.origin === 'reviewer' ? 'Pinned by reviewer' : 'Automatic estimate'} | Source: ${f.source === 'organisation' ? `Organisation rule - ${f.citation}` : f.source === 'generic' ? f.citation : 'Not linked'}${f.ruleName ? ` (${f.ruleName})` : ''} | Screen: ${u.screens.find((x) => x.fileId === f.screenFileId)?.name ?? '-'} | Status: ${f.status}`, { size: 8.5, color: [100, 116, 139] });
+    if (f.region) { const img = await imgFor(f.screenFileId); if (img) await d.findingCrop(img, f.region, n, SEV_RGB[f.severity]); }
+    else d.p('Applies to the whole screen.', { size: 8, color: [100, 116, 139] });
+    if (f.description) d.p(f.description);
+    if (f.evidence) d.p(`Evidence: ${f.evidence}`, { size: 8.5 });
+    if (f.recommendation) d.p(`How to improve: ${f.recommendation}`, { bold: true, color: [15, 23, 42] });
+    d.y += 4;
+  }
+
+  d.ensure(80); d.h2('9. Automatic checks');
+  for (const sc of u.screens) {
+    const rs = u.results.filter((c) => c.screenFileId === sc.fileId); if (!rs.length) continue;
+    d.h3(sc.name);
+    for (const c of rs) d.p(`${c.passed ? 'Pass' : 'Fail'} - ${c.name}: ${c.detail}`, { size: 8.5, color: c.passed ? [51, 65, 85] : [185, 28, 28] });
+  }
+  d.footer();
+  return d.pdf.output('blob');
+}
+
+export async function createReport(kind: 'audit' | 'comparison' | 'usability', source: Audit | Comparison | UsabilityReview): Promise<Report> {
+  const blob = kind === 'audit' ? await auditPdf(source as Audit) : kind === 'usability' ? await usabilityPdf(source as UsabilityReview) : await comparisonPdf(source as Comparison);
+  const r: Report = { id: uid('rep_'), kind, sourceId: source.id, title: `${source.name} – ${kind === 'audit' ? 'Audit' : kind === 'usability' ? 'Usability' : 'Comparison'} report`, createdAt: Date.now(), updatedAt: Date.now(), blob, size: blob.size, emails: [] };
   await saveReport(r);
   return r;
 }

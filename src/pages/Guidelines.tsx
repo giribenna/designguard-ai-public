@@ -5,6 +5,8 @@ import { Alert, Badge, Button, Card, EmptyState, Field, Modal, PageHeader, Sever
 import { extractDocumentText } from '../lib/files';
 import { GENERIC_GUIDELINES } from '../lib/genericGuidelines';
 import { parseGuidelineText, type RuleDraft } from '../lib/guidelineParser';
+import { parseRuleFile } from '../lib/ruleImport';
+import { describeMeasure, detectMeasure } from '../lib/ruleMeasure';
 import { deleteCollection, deleteGuideline, saveCollection, saveGuidelines, updateSettings, useStore } from '../lib/store';
 import { AUDIT_CATEGORIES, SEVERITIES, type AuditCategory, type Guideline, type GuidelineCollection, type Severity } from '../lib/types';
 import { cx, uid } from '../lib/util';
@@ -95,10 +97,10 @@ function OrgLibrary({ focus }: { focus: string }) {
               <Button size="sm" variant="ghost" className="text-red-700 dark:text-red-400" onClick={async () => { if (confirm(`Delete “${coll.name}” and its ${orgGuidelines.filter((g) => g.collectionId === coll.id).length} rules? Past audits keep their results.`)) await deleteCollection(coll.id); }}><Trash2 className="size-3" />Delete</Button></div>}>
             <div className="flex flex-wrap gap-2">
               <Button size="sm" onClick={() => setRuleModal(emptyRule(coll.id))}><Plus className="size-3" />Add rule</Button>
-              <Button size="sm" variant="secondary" onClick={() => setImportOpen('file')}><FileUp className="size-3" />Upload document</Button>
+              <Button size="sm" variant="secondary" onClick={() => setImportOpen('file')}><FileUp className="size-3" />Import files</Button>
               <Button size="sm" variant="secondary" onClick={() => setImportOpen('paste')}><ClipboardPaste className="size-3" />Paste guidelines</Button>
             </div>
-            {coll.documents.length > 0 && <p className="muted mt-3 text-xs">Imported documents: {coll.documents.map((d) => `${d.name} (${d.ruleCount} rules)`).join(', ')}</p>}
+            {coll.documents.length > 0 && <div className="mt-3 text-xs"><p className="muted">Imported sources:</p><ul className="mt-1 flex flex-wrap gap-1.5">{coll.documents.map((d, i) => <li key={i} className="rounded bg-slate-100 px-2 py-0.5 dark:bg-slate-800" title={d.description}><span className="font-medium">{d.name}</span>{d.fileName && d.fileName !== d.name ? <span className="muted"> · {d.fileName}</span> : null} <span className="muted">({d.ruleCount})</span></li>)}</ul></div>}
           </Card>
           <Card>
             <div className="mb-3 flex flex-wrap gap-3">
@@ -113,7 +115,8 @@ function OrgLibrary({ focus }: { focus: string }) {
                       <div className="flex flex-wrap items-center gap-2"><span className="font-medium">{g.name}</span><SeverityBadge s={g.severity} /><Badge>{catLabel(g.category)}</Badge>{!g.enabled && <Badge>Disabled</Badge>}</div>
                       <p className="muted mt-0.5 text-sm">{g.description}</p>
                       {g.expected && <p className="mt-0.5 text-xs text-slate-500">Expected: {g.expected}</p>}
-                      <p className="mt-0.5 text-xs text-slate-500">Source: {coll.name}{g.origin ? ` · ${g.origin}` : ''}</p>
+                      <p className="mt-0.5 text-xs text-slate-500">Cited as: <span className="font-medium">{g.sourceName || coll.name}</span>{g.origin && g.origin !== g.sourceName ? ` · ${g.origin}` : ''}</p>
+                      <MeasureChip text={`${g.name}. ${g.description} ${g.expected}`} />
                     </div>
                     <div className="flex items-center gap-1">
                       <label className="flex items-center gap-1.5 text-xs"><input type="checkbox" className="size-4" checked={g.enabled} onChange={() => saveGuidelines([{ ...g, enabled: !g.enabled }])} />Enabled</label>
@@ -167,6 +170,8 @@ function RuleModal({ value, onClose }: { value: Guideline | null; onClose: () =>
         <Field label="Severity / priority" htmlFor="rs"><select id="rs" className="input" value={v.severity} onChange={(e) => setV({ ...v, severity: e.target.value as Severity })}>{SEVERITIES.map((s) => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}</select></Field>
         <div className="sm:col-span-2"><Field label="Rule explanation (why it exists)" htmlFor="rr"><textarea id="rr" className="input" rows={2} value={v.rationale} onChange={(e) => setV({ ...v, rationale: e.target.value })} /></Field></div>
         <div className="sm:col-span-2"><Field label="Expected behaviour" htmlFor="re"><textarea id="re" className="input" rows={2} value={v.expected} onChange={(e) => setV({ ...v, expected: e.target.value })} /></Field></div>
+        <div className="sm:col-span-2"><Field label="Source shown on findings (optional)" htmlFor="rsn" hint="For example “WSA DS – Buttons”. If empty, the collection name is used."><input id="rsn" className="input" value={v.sourceName ?? ''} onChange={(e) => setV({ ...v, sourceName: e.target.value })} /></Field>
+          <MeasureChip text={`${v.name}. ${v.description} ${v.expected}`} /></div>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="size-4" checked={v.enabled} onChange={(e) => setV({ ...v, enabled: e.target.checked })} />Enabled</label>
       </div>
       {err && <Alert kind="error" className="mt-3">{err}</Alert>}
@@ -174,61 +179,144 @@ function RuleModal({ value, onClose }: { value: Guideline | null; onClose: () =>
   );
 }
 
-function ImportModal({ mode, coll, onClose }: { mode: 'file' | 'paste' | null; coll: GuidelineCollection; onClose: () => void }) {
-  const [text, setText] = useState(''); const [docName, setDocName] = useState('');
-  const [drafts, setDrafts] = useState<RuleDraft[] | null>(null);
-  const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
-  useEffect(() => { setText(''); setDrafts(null); setErr(''); setDocName(''); }, [mode]);
+type SourceFile = { key: string; file: File; label: string; about: string; error?: string };
+type Draft = RuleDraft & { source: string; fileName: string };
+
+/**
+ * Import rules from several files (PDF, DOCX, TXT, MD, JSON, CSV) or pasted text. Each source must be given a name,
+ * e.g. "WSA DS – Buttons", which is stored with every rule and cited on findings. Nothing is saved before review.
+ */
+export function ImportModal({ mode, coll, onClose }: { mode: 'file' | 'paste' | null; coll: GuidelineCollection; onClose: () => void }) {
+  const [files, setFiles] = useState<SourceFile[]>([]);
+  const [text, setText] = useState(''); const [pasteLabel, setPasteLabel] = useState('');
+  const [drafts, setDrafts] = useState<Draft[] | null>(null);
+  const [busy, setBusy] = useState(false); const [err, setErr] = useState(''); const [warn, setWarn] = useState<string[]>([]);
+  const [tried, setTried] = useState(false);
+  useEffect(() => { setFiles([]); setText(''); setPasteLabel(''); setDrafts(null); setErr(''); setWarn([]); setTried(false); }, [mode]);
   const included = useMemo(() => drafts?.filter((d) => d.include).length ?? 0, [drafts]);
-  async function onFile(f?: File) {
-    if (!f) return; setBusy(true); setErr('');
-    try { const t = await extractDocumentText(f); setDocName(f.name); setText(t); const d = parseGuidelineText(t); setDrafts(d); if (!d.length) setErr('No rule-like statements were found. Try pasting the relevant section instead, or add rules manually.'); }
-    catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  const addFiles = (list: FileList | null) => {
+    if (!list) return;
+    const ok = /\.(pdf|docx|txt|md|markdown|json|csv|tsv)$/i;
+    // Copy now: the input is cleared right after, which empties the live FileList.
+    const all = Array.from(list);
+    const bad = all.filter((f) => !ok.test(f.name)).map((f) => f.name);
+    setErr(bad.length ? `Not supported: ${bad.join(', ')}. Use PDF, DOCX, TXT, MD, JSON or CSV.` : '');
+    const add = all.filter((f) => ok.test(f.name)).map((file) => ({ key: uid('src_'), file, label: '', about: '' }));
+    setFiles((fs) => [...fs, ...add]);
+  };
+  const missing = mode === 'file' ? files.filter((f) => !f.label.trim()) : pasteLabel.trim() ? [] : [null];
+  async function extract() {
+    setTried(true);
+    if (mode === 'file' && !files.length) { setErr('Choose at least one file.'); return; }
+    if (missing.length) { setErr(mode === 'file' ? 'Give every file a name. It is shown as the source on findings, for example “WSA DS – Buttons”.' : 'Give the pasted text a name, for example “WSA DS – Forms”.'); return; }
+    setBusy(true); setErr(''); const out: Draft[] = []; const w: string[] = [];
+    if (mode === 'paste') {
+      const d = parseGuidelineText(text);
+      out.push(...d.map((x) => ({ ...x, source: pasteLabel.trim(), fileName: '' })));
+      if (!d.length) w.push('No rules were found in the pasted text. Put one rule per line or bullet.');
+    } else {
+      for (const f of files) {
+        try {
+          const t = await extractDocumentText(f.file);
+          const d = parseRuleFile(f.file.name, t);
+          if (!d.length) w.push(`${f.label} (${f.file.name}): no rule-like statements found. Try bullets, one rule per line, or a CSV/JSON file.`);
+          out.push(...d.map((x) => ({ ...x, source: f.label.trim(), fileName: f.file.name })));
+        } catch (e) { w.push(`${f.label} (${f.file.name}): ${(e as Error).message}`); }
+      }
+    }
+    setBusy(false); setWarn(w);
+    if (out.length) setDrafts(out);
   }
   async function save() {
     if (!drafts) return;
     const now = Date.now();
-    const gs: Guideline[] = drafts.filter((d) => d.include).map((d) => ({ id: uid('org:'), collectionId: coll.id, name: d.name, description: d.description, category: d.category, severity: d.severity, source: 'organisation', rationale: d.description, expected: '', enabled: true, updatedAt: now, origin: `${docName || 'Pasted text'}${d.section ? ` › ${d.section}` : ''}` }));
+    const gs: Guideline[] = drafts.filter((d) => d.include).map((d) => ({ id: uid('org:'), collectionId: coll.id, name: d.name, description: d.description, category: d.category, severity: d.severity, source: 'organisation', rationale: d.description, expected: '', enabled: true, updatedAt: now, sourceName: d.source, origin: `${d.source}${d.fileName ? ` (${d.fileName})` : ''}${d.section ? ` › ${d.section}` : ''}` }));
     await saveGuidelines(gs);
-    await saveCollection({ ...coll, documents: [...coll.documents, { name: docName || 'Pasted text', importedAt: now, ruleCount: gs.length }] });
+    const docs = mode === 'file'
+      ? files.map((f) => ({ name: f.label.trim(), fileName: f.file.name, description: f.about.trim() || undefined, importedAt: now, ruleCount: gs.filter((g) => g.sourceName === f.label.trim() && g.origin?.includes(`(${f.file.name})`)).length }))
+      : [{ name: pasteLabel.trim(), importedAt: now, ruleCount: gs.length, fileName: 'Pasted text' }];
+    await saveCollection({ ...coll, documents: [...coll.documents, ...docs] });
     onClose();
   }
-  const upd = (i: number, p: Partial<RuleDraft>) => setDrafts((ds) => ds!.map((d, j) => (j === i ? { ...d, ...p } : d)));
+  const upd = (i: number, p: Partial<Draft>) => setDrafts((ds) => ds!.map((d, j) => (j === i ? { ...d, ...p } : d)));
+  const sources = drafts ? [...new Set(drafts.map((d) => d.source))] : [];
   return (
-    <Modal open={!!mode} onClose={onClose} size="lg" title={mode === 'file' ? `Upload guideline document to “${coll.name}”` : `Paste guidelines into “${coll.name}”`}
-      footer={drafts ? <><Button variant="secondary" onClick={() => setDrafts(null)}>Back</Button><Button onClick={save} disabled={!included}>Add {included} rule{included === 1 ? '' : 's'}</Button></> : mode === 'paste' ? <><Button variant="secondary" onClick={onClose}>Cancel</Button><Button disabled={!text.trim()} onClick={() => { const d = parseGuidelineText(text); setDrafts(d); if (!d.length) setErr('No rule-like statements were found. Use one rule per line or bullet.'); }}>Extract rules</Button></> : undefined}>
+    <Modal open={!!mode} onClose={onClose} size="lg" title={mode === 'file' ? `Import rule files into “${coll.name}”` : `Paste rules into “${coll.name}”`}
+      footer={drafts ? <><Button variant="secondary" onClick={() => setDrafts(null)}>Back</Button><Button onClick={save} disabled={!included}>Add {included} rule{included === 1 ? '' : 's'}</Button></>
+        : <><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={busy} disabled={mode === 'paste' ? !text.trim() : !files.length} onClick={extract}>Extract rules</Button></>}>
       {!drafts && mode === 'file' && (
-        <div>
-          <p className="muted mb-3 text-sm">Supported: PDF, DOCX, TXT, MD. The document is read on this device; extracted rules are shown for your review before anything is saved.</p>
-          <input type="file" accept=".pdf,.docx,.txt,.md,.markdown,text/plain,application/pdf" aria-label="Guideline document" onChange={(e) => onFile(e.target.files?.[0])} className="block text-sm file:mr-3 file:rounded-md file:border-0 file:bg-blue-700 file:px-3 file:py-2 file:text-sm file:font-medium file:text-white" />
-          {busy && <div className="mt-3"><Spinner label="Reading document…" /></div>}
+        <div className="space-y-3">
+          <p className="muted text-sm">Add one or more files: PDF, DOCX, TXT, Markdown, JSON or CSV. Name each file so findings can cite it, for example <span className="font-medium text-slate-800 dark:text-slate-200">WSA DS – Buttons</span>. Files are read on this device, and you review the extracted rules before anything is saved.</p>
+          <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border-2 border-dashed border-slate-300 p-4 text-sm font-medium text-blue-700 hover:bg-slate-50 dark:border-slate-700 dark:text-blue-400 dark:hover:bg-slate-800/50">
+            <FileUp className="size-4" aria-hidden />Choose files…
+            <input type="file" multiple className="sr-only" accept=".pdf,.docx,.txt,.md,.markdown,.json,.csv,.tsv,text/plain,application/pdf,application/json,text/csv" onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
+          </label>
+          {files.length > 0 && (
+            <ul className="space-y-2">
+              {files.map((f, i) => (
+                <li key={f.key} className="rounded-md border border-slate-200 p-3 dark:border-slate-700">
+                  <div className="mb-2 flex items-center justify-between gap-2 text-xs"><span className="truncate font-medium">{f.file.name}</span><span className="muted shrink-0">{Math.max(1, Math.round(f.file.size / 1024))} KB · <button type="button" className="text-red-700 underline dark:text-red-400" onClick={() => setFiles(files.filter((x) => x.key !== f.key))}>Remove</button></span></div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <Field label="Name shown on findings (required)" htmlFor={`sl-${f.key}`}><input id={`sl-${f.key}`} className="input" value={f.label} placeholder="e.g. WSA DS – Buttons" aria-invalid={tried && !f.label.trim()} aria-required onChange={(e) => setFiles(files.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} /></Field>
+                    <Field label="What's in it (optional)" htmlFor={`sa-${f.key}`}><input id={`sa-${f.key}`} className="input" value={f.about} placeholder="e.g. Button usage and hierarchy" onChange={(e) => setFiles(files.map((x, j) => (j === i ? { ...x, about: e.target.value } : x)))} /></Field>
+                  </div>
+                  {tried && !f.label.trim() && <p className="mt-1 text-xs text-red-700 dark:text-red-400">Name this file.</p>}
+                </li>
+              ))}
+            </ul>
+          )}
+          <details className="text-xs"><summary className="cursor-pointer font-medium">How files are turned into rules</summary>
+            <ul className="muted mt-2 list-disc space-y-1 pl-5">
+              <li><b>Text, Markdown, PDF, DOCX:</b> headings become sections; bullets and sentences with must, should, never, always, use or avoid become rules.</li>
+              <li><b>CSV:</b> one rule per row. A header with name/title/rule, description, category, severity/priority and section/component is recognised.</li>
+              <li><b>JSON:</b> a list of strings or objects, <code>{'{ "rules": [...] }'}</code>, or groups like <code>{'{ "Buttons": [...] }'}</code>.</li>
+              <li>Rules that state a value (sizes in px, hex colours, spacing grid, characters per line, “one primary button”) are checked automatically. Others become checklist items you review.</li>
+            </ul>
+          </details>
         </div>
       )}
       {!drafts && mode === 'paste' && (
-        <Field label="Guideline text" htmlFor="pt" hint="One rule per line or bullet. Headings are used to group and categorise rules.">
-          <textarea id="pt" className="input font-mono" rows={12} value={text} onChange={(e) => setText(e.target.value)} placeholder={'## Colour\n- Primary actions must use Brand Blue #0B5FFF\n- Never place white text on Sunshine Yellow #FFD400\n\n## Typography\n- Body text should be 16px Inter Regular'} />
-        </Field>
+        <div className="space-y-3">
+          <Field label="Name shown on findings (required)" htmlFor="pl"><input id="pl" className="input" value={pasteLabel} placeholder="e.g. WSA DS – Forms" aria-invalid={tried && !pasteLabel.trim()} onChange={(e) => setPasteLabel(e.target.value)} /></Field>
+          <Field label="Guideline text" htmlFor="pt" hint="One rule per line or bullet. Headings are used to group and categorise rules.">
+            <textarea id="pt" className="input font-mono" rows={11} value={text} onChange={(e) => setText(e.target.value)} placeholder={'## Buttons\n- Only one primary button per view\n- Touch targets must be at least 44px\n\n## Typography\n- Never use text smaller than 12px\n- Primary colour is #0B5FFF'} />
+          </Field>
+        </div>
       )}
-      {err && <Alert kind="warning" className="mt-3">{err}</Alert>}
+      {busy && <div className="mt-3"><Spinner label="Reading files…" /></div>}
+      {err && <Alert kind="error" className="mt-3">{err}</Alert>}
+      {warn.length > 0 && <Alert kind="warning" className="mt-3">{warn.map((x) => <div key={x}>{x}</div>)}</Alert>}
       {drafts && drafts.length > 0 && (
         <div>
-          <p className="muted mb-3 text-sm">{drafts.length} candidate rules found{docName ? ` in ${docName}` : ''}. Untick anything that isn't a rule and adjust category or severity.</p>
-          <ul className="divide-y divide-slate-200 dark:divide-slate-800">
-            {drafts.map((d, i) => (
-              <li key={i} className="flex flex-wrap items-start gap-3 py-2">
-                <input type="checkbox" className="mt-1 size-4" checked={d.include} onChange={(e) => upd(i, { include: e.target.checked })} aria-label={`Include rule ${i + 1}`} />
-                <div className="min-w-0 flex-1 text-sm">
-                  <label className="sr-only" htmlFor={`dn${i}`}>Rule name</label>
-                  <input id={`dn${i}`} className="input py-1 font-medium" value={d.name} onChange={(e) => upd(i, { name: e.target.value })} />
-                  <p className="muted mt-1 text-xs">{d.description}</p>
-                </div>
-                <select aria-label="Category" className="input w-auto py-1 text-xs" value={d.category} onChange={(e) => upd(i, { category: e.target.value as AuditCategory })}>{AUDIT_CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}</select>
-                <select aria-label="Severity" className="input w-auto py-1 text-xs" value={d.severity} onChange={(e) => upd(i, { severity: e.target.value as Severity })}>{SEVERITIES.map((s) => <option key={s} value={s}>{s}</option>)}</select>
-              </li>
-            ))}
-          </ul>
+          <p className="muted mb-3 text-sm">{drafts.length} candidate rules found in {sources.length} source{sources.length === 1 ? '' : 's'}. Untick anything that isn't a rule and adjust names, category or severity. Rules marked <b>Automatic</b> are measured on screens; the rest become checklist items.</p>
+          {sources.map((src) => (
+            <section key={src} className="mb-4">
+              <h3 className="mb-1 text-sm font-semibold">{src} <span className="muted font-normal">({drafts.filter((d) => d.source === src).length})</span></h3>
+              <ul className="divide-y divide-slate-200 dark:divide-slate-800">
+                {drafts.map((d, i) => d.source !== src ? null : (
+                  <li key={i} className="flex flex-wrap items-start gap-3 py-2">
+                    <input type="checkbox" className="mt-1 size-4" checked={d.include} onChange={(e) => upd(i, { include: e.target.checked })} aria-label={`Include rule ${i + 1}`} />
+                    <div className="min-w-0 flex-1 text-sm">
+                      <label className="sr-only" htmlFor={`dn${i}`}>Rule name</label>
+                      <input id={`dn${i}`} className="input py-1 font-medium" value={d.name} onChange={(e) => upd(i, { name: e.target.value })} />
+                      <p className="muted mt-1 text-xs">{d.section ? `${d.section} · ` : ''}{d.description}</p>
+                      <MeasureChip text={`${d.name}. ${d.description}`} />
+                    </div>
+                    <select aria-label="Category" className="input w-auto py-1 text-xs" value={d.category} onChange={(e) => upd(i, { category: e.target.value as AuditCategory })}>{AUDIT_CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}</select>
+                    <select aria-label="Severity" className="input w-auto py-1 text-xs" value={d.severity} onChange={(e) => upd(i, { severity: e.target.value as Severity })}>{SEVERITIES.map((s) => <option key={s} value={s}>{s}</option>)}</select>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
         </div>
       )}
     </Modal>
   );
+}
+
+/** Shows whether a rule's text maps to an automatic check or stays a checklist item. */
+export function MeasureChip({ text }: { text: string }) {
+  const m = detectMeasure(text);
+  return <span className={cx('mt-1 inline-block rounded px-1.5 py-0.5 text-[11px] font-medium', m ? 'bg-teal-100 text-teal-900 dark:bg-teal-950 dark:text-teal-200' : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300')}>{describeMeasure(m)}</span>;
 }

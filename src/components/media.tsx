@@ -52,8 +52,10 @@ const ZOOM_MIN = 0.25, ZOOM_MAX = 8;
  * Full-window viewer for a screen: zoom (buttons, keys + / - / 0, Ctrl or pinch + scroll), pan (drag or scroll),
  * clickable markers. Esc or the close button closes it.
  */
-export function ScreenViewer({ open, onClose, fileId, title, markers = [], onMarker, toolbar, footer }: {
+export function ScreenViewer({ open, onClose, fileId, title, markers = [], onMarker, toolbar, footer, overlay }: {
   open: boolean; onClose: () => void; fileId: string; title: string; markers?: Marker[]; onMarker?: (id: string) => void; toolbar?: ReactNode; footer?: ReactNode;
+  /** Drawn over the screen, e.g. a heat overlay. Positioned relative to the image. */
+  overlay?: ReactNode;
 }) {
   const dlg = useRef<HTMLDialogElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -152,7 +154,7 @@ export function ScreenViewer({ open, onClose, fileId, title, markers = [], onMar
             onDoubleClick={(e) => { if ((e.target as HTMLElement).closest('button')) return; const b = box.current!.getBoundingClientRect(); zoomTo(zoom < 1.9 ? zoom * 2 : 1, e.clientX - b.left, e.clientY - b.top); }}>
             {u === null ? <p className="muted m-auto text-sm">Image not available on this device</p> : !nat || !fit ? <p className="muted m-auto text-sm">Loading…</p> : (
               <div className="m-auto shrink-0" style={{ width, padding: PAD, boxSizing: 'content-box' }}>
-                <ScreenImage fileId={fileId} alt={title} markers={markers} onMarker={onMarker} />
+                <ScreenImage fileId={fileId} alt={title} markers={markers} onMarker={onMarker}>{overlay}</ScreenImage>
               </div>
             )}
           </div>
@@ -165,7 +167,7 @@ export function ScreenViewer({ open, onClose, fileId, title, markers = [], onMar
 }
 
 export function DropZone({ label, description, onFiles, multiple = true, accept = ACCEPT_DESIGNS, tone = 'blue', id }: {
-  label: string; description?: string; onFiles: (f: StoredFile[]) => void; multiple?: boolean; accept?: string; tone?: 'blue' | 'violet'; id: string;
+  label: string; description?: string; onFiles: (f: StoredFile[]) => void; multiple?: boolean; accept?: string; tone?: 'blue' | 'violet' | 'teal'; id: string;
 }) {
   const [over, setOver] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -183,11 +185,11 @@ export function DropZone({ label, description, onFiles, multiple = true, accept 
     <div>
       <div onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); handle(e.dataTransfer.files); }}
         className={cx('flex flex-col items-center justify-center rounded-lg border-2 border-dashed px-6 py-8 text-center transition-colors',
-          over ? (tone === 'violet' ? 'border-violet-600 bg-violet-50 dark:bg-violet-950/40' : 'border-blue-600 bg-blue-50 dark:bg-blue-950/40') : 'border-slate-300 dark:border-slate-700')}>
-        <Upload className={cx('mb-2 size-6', tone === 'violet' ? 'text-violet-700 dark:text-violet-400' : 'text-blue-700 dark:text-blue-400')} aria-hidden />
+          over ? (tone === 'violet' ? 'border-violet-600 bg-violet-50 dark:bg-violet-950/40' : tone === 'teal' ? 'border-teal-600 bg-teal-50 dark:bg-teal-950/40' : 'border-blue-600 bg-blue-50 dark:bg-blue-950/40') : 'border-slate-300 dark:border-slate-700')}>
+        <Upload className={cx('mb-2 size-6', tone === 'violet' ? 'text-violet-700 dark:text-violet-400' : tone === 'teal' ? 'text-teal-700 dark:text-teal-400' : 'text-blue-700 dark:text-blue-400')} aria-hidden />
         <div className="font-medium">{label}</div>
         <p className="muted mt-1 text-sm">{description ?? 'Drag and drop PNG, JPG, SVG or PDF files here, or'}</p>
-        <label htmlFor={id} className={cx('mt-3 cursor-pointer rounded-md px-4 py-2 text-sm font-medium text-white focus-within:outline-2', tone === 'violet' ? 'bg-violet-700 hover:bg-violet-800' : 'bg-blue-700 hover:bg-blue-800')}>
+        <label htmlFor={id} className={cx('mt-3 cursor-pointer rounded-md px-4 py-2 text-sm font-medium text-white focus-within:outline-2', tone === 'violet' ? 'bg-violet-700 hover:bg-violet-800' : tone === 'teal' ? 'bg-teal-700 hover:bg-teal-800' : 'bg-blue-700 hover:bg-blue-800')}>
           Choose files
           <input ref={input} id={id} type="file" accept={accept} multiple={multiple} className="sr-only" onChange={(e) => handle(e.target.files)} />
         </label>

@@ -4,9 +4,10 @@ import { Link } from 'react-router-dom';
 import type { Classification, Severity, Verification } from '../lib/types';
 import { cx } from '../lib/util';
 
-type BtnVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'violet';
+type BtnVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'violet' | 'teal';
 const variants: Record<BtnVariant, string> = {
   primary: 'bg-blue-700 text-white hover:bg-blue-800 disabled:bg-blue-700/50',
+  teal: 'bg-teal-700 text-white hover:bg-teal-800 disabled:bg-teal-700/50',
   violet: 'bg-violet-700 text-white hover:bg-violet-800 disabled:bg-violet-700/50',
   secondary: 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800',
   ghost: 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800',

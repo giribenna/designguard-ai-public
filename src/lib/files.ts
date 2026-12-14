@@ -164,6 +164,6 @@ export async function extractDocumentText(file: File): Promise<string> {
     const r = await mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() });
     return r.value;
   }
-  if (/\.(txt|md|markdown)$/.test(lower) || file.type.startsWith('text/')) return file.text();
-  throw new Error('Unsupported document type. Use PDF, DOCX, TXT or MD.');
+  if (/\.(txt|md|markdown|json|csv|tsv)$/.test(lower) || file.type.startsWith('text/') || file.type === 'application/json') return file.text();
+  throw new Error('Unsupported document type. Use PDF, DOCX, TXT, MD, JSON or CSV.');
 }
