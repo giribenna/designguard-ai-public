@@ -51,7 +51,7 @@ class Doc {
     for (const i of items) { this.pdf.setFillColor(...i.rgb).rect(lx, this.y - 7, 8, 8, 'F'); this.pdf.setTextColor(51, 65, 85).text(t(`${i.label} (${i.n})`), lx + 12, this.y); lx += 95; if (lx > this.W - 120) { lx = this.M; this.y += 14; } }
     this.y += 16;
   }
-  async image(fileId: string, maxW: number, maxH: number, markers: Region[] = [], x?: number, label?: string, noAdvance = false) {
+  async image(fileId: string, maxW: number, maxH: number, markers: Region[] = [], x?: number, label?: string, noAdvance = false, numbers?: number[]) {
     const img = await loadImage(fileId).catch(() => null);
     if (!img) { this.p('(image not available on this device)'); return 0; }
     const k = Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight);
@@ -59,10 +59,13 @@ class Doc {
     const c = document.createElement('canvas'); const scale = Math.min(2, 1200 / img.naturalWidth);
     c.width = Math.round(img.naturalWidth * scale); c.height = Math.round(img.naturalHeight * scale);
     const ctx = c.getContext('2d')!; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(img, 0, 0, c.width, c.height);
+    markers.forEach((r) => { ctx.strokeStyle = '#ea580c'; ctx.lineWidth = Math.max(2, c.width / 300); ctx.strokeRect(r.x * c.width, r.y * c.height, r.w * c.width, r.h * c.height); });
+    // Badges drawn after all boxes so no box line crosses a number; kept inside the image so none is cut off.
     markers.forEach((r, i) => {
-      ctx.strokeStyle = '#ea580c'; ctx.lineWidth = Math.max(2, c.width / 300); ctx.strokeRect(r.x * c.width, r.y * c.height, r.w * c.width, r.h * c.height);
-      const rad = Math.max(9, c.width / 90); ctx.fillStyle = '#0f172a'; ctx.beginPath(); ctx.arc(r.x * c.width, r.y * c.height, rad, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#fff'; ctx.font = `bold ${rad * 1.2}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(i + 1), r.x * c.width, r.y * c.height);
+      const rad = Math.max(9, c.width / 90);
+      const bx = Math.min(c.width - rad - 1, Math.max(rad + 1, r.x * c.width)), by = Math.min(c.height - rad - 1, Math.max(rad + 1, r.y * c.height));
+      ctx.fillStyle = '#0f172a'; ctx.strokeStyle = '#fff'; ctx.lineWidth = Math.max(1.5, rad / 6); ctx.beginPath(); ctx.arc(bx, by, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fff'; ctx.font = `bold ${rad * 1.1}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(numbers?.[i] ?? i + 1), bx, by + 0.5);
     });
     this.ensure(h + (label ? 16 : 6));
     const px = x ?? this.M;
@@ -72,6 +75,43 @@ class Doc {
     this.pdf.setDrawColor(203, 213, 225).rect(px, top, w, h);
     if (!noAdvance) this.y = top + h + 10;
     return h + (label ? 14 : 0);
+  }
+  /** Close-up of one finding's area: padded crop with the area outlined and its number shown, plus a mini map of where it is. */
+  async findingCrop(img: HTMLImageElement, r: Region, n: number, rgb: [number, number, number]) {
+    // Generous context: at least 60% of the area's size on each side and never less than ~8% of the screen.
+    const p = padRegion(r, 0.6, 0.08);
+    const c = cropCanvas(img, p, 1100);
+    const ctx = c.getContext('2d')!;
+    const sx = c.width / p.w, sy = c.height / p.h;
+    const bx = (r.x - p.x) * sx, by = (r.y - p.y) * sy, bw = Math.max(2, r.w * sx), bh = Math.max(2, r.h * sy);
+    const col = `rgb(${rgb.join(',')})`;
+    // No dimming: colours around the area stay true so contrast can still be judged by eye.
+    const lw = Math.max(2, c.width / 260);
+    ctx.lineWidth = lw * 2.2; ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.strokeRect(bx - lw, by - lw, bw + 2 * lw, bh + 2 * lw);
+    ctx.lineWidth = lw; ctx.strokeStyle = col; ctx.strokeRect(bx - lw, by - lw, bw + 2 * lw, bh + 2 * lw);
+    const rad = Math.max(10, Math.min(c.width, c.height) / 16);
+    const cx0 = Math.min(c.width - rad - 2, Math.max(rad + 2, bx - lw)), cy0 = Math.min(c.height - rad - 2, Math.max(rad + 2, by - lw));
+    ctx.fillStyle = col; ctx.strokeStyle = '#fff'; ctx.lineWidth = Math.max(2, rad / 5); ctx.beginPath(); ctx.arc(cx0, cy0, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = `bold ${rad * (n > 9 ? 1 : 1.2)}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(n), cx0, cy0 + 0.5);
+    const maxW = Math.min(300, this.W - 2 * this.M), maxH = 150;
+    const k = Math.min(maxW / c.width, maxH / c.height);
+    const w = c.width * k, h = c.height * k;
+    this.ensure(h + 22);
+    this.pdf.setFont('helvetica', 'bold').setFontSize(7.5).setTextColor(100, 116, 139).text('WHERE ON THE SCREEN', this.M, this.y + 7);
+    this.pdf.addImage(c.toDataURL('image/jpeg', 0.86), 'JPEG', this.M, this.y + 11, w, h);
+    this.pdf.setDrawColor(203, 213, 225).setLineWidth(0.6).rect(this.M, this.y + 11, w, h);
+    // Mini map: where the close-up sits on the whole screen.
+    const mk = Math.min(70 / img.naturalWidth, h / img.naturalHeight), mw = img.naturalWidth * mk, mh = img.naturalHeight * mk, mx = this.M + w + 12, my = this.y + 11;
+    if (mx + mw < this.W - this.M) {
+      const mc = document.createElement('canvas'); mc.width = Math.round(mw * 3); mc.height = Math.round(mh * 3);
+      const m = mc.getContext('2d')!; m.fillStyle = '#fff'; m.fillRect(0, 0, mc.width, mc.height); m.drawImage(img, 0, 0, mc.width, mc.height);
+      m.fillStyle = 'rgba(255,255,255,0.45)'; m.fillRect(0, 0, mc.width, mc.height);
+      m.lineWidth = 3; m.strokeStyle = col; m.strokeRect(p.x * mc.width, p.y * mc.height, Math.max(3, p.w * mc.width), Math.max(3, p.h * mc.height));
+      this.pdf.addImage(mc.toDataURL('image/jpeg', 0.8), 'JPEG', mx, my, mw, mh);
+      this.pdf.setDrawColor(203, 213, 225).rect(mx, my, mw, mh);
+      this.pdf.setFont('helvetica', 'normal').setFontSize(6.5).setTextColor(100, 116, 139).text('Location on screen', mx, my + mh + 8);
+    }
+    this.y += h + 18;
   }
   /** Before and after crops of one changed area, side by side. */
   async crops(beforeId: string, afterId: string, rb: Region | null, ra: Region | null) {
@@ -230,12 +270,13 @@ export async function auditPdf(a: Audit): Promise<Blob> {
   d.h2('6. Severity distribution');
   d.bar(SEVERITIES.map((sv) => ({ label: sv[0].toUpperCase() + sv.slice(1), n: findings.filter((f) => f.severity === sv).length, rgb: SEV_RGB[sv] })));
 
-  d.h2('7. Screens and evidence');
+  d.ensure(260); d.h2('7. Screens and evidence');
   for (const sc of a.screens) {
     const fs = findings.filter((f) => f.screenFileId === sc.fileId && f.region);
     d.h3(sc.name);
-    await d.image(sc.fileId, d.W - 2 * d.M, 420, fs.map((f) => f.region!));
-    if (fs.length) d.p(fs.map((f, i) => `${i + 1}. ${f.title}`).join('   '), { size: 8.5 });
+    await d.image(sc.fileId, d.W - 2 * d.M, 420, fs.map((f) => f.region!), undefined, undefined, false, fs.map((f) => findings.indexOf(f) + 1));
+    if (fs.length) d.p(fs.map((f) => `${findings.indexOf(f) + 1}. ${f.title}`).join('   '), { size: 8.5 });
+    if (fs.length) d.p('Each numbered box has its own close-up next to the finding in the detailed findings section.', { size: 8, color: [100, 116, 139] });
   }
 
   d.h2('8. Guideline review checklist');
@@ -246,12 +287,16 @@ export async function auditPdf(a: Audit): Promise<Blob> {
     d.p(items.map((c) => a.guidelineSnapshot.find((g) => g.id === c.guidelineId)?.name ?? c.guidelineId).join('; '), { size: 8.5 });
   }
 
-  d.h2('9-11. Detailed findings, recommendations and resolution status');
+  d.ensure(260); d.h2('9-11. Detailed findings, recommendations and resolution status');
   if (!findings.length) d.p('No findings were recorded.');
-  findings.forEach((f, i) => {
-    d.ensure(80);
+  const imgs = new Map<string, HTMLImageElement | null>();
+  const imgFor = async (id: string) => { if (!imgs.has(id)) imgs.set(id, await loadImage(id).catch(() => null)); return imgs.get(id)!; };
+  for (const [i, f] of findings.entries()) {
+    d.ensure(f.region ? 215 : 80);
     d.h3(`${i + 1}. [${f.severity.toUpperCase()}] ${f.title}`, SEV_RGB[f.severity]);
     d.p(`${catLabel(f.category)} | Source: ${f.source === 'generic' ? 'Generic standard' : f.source === 'organisation' ? 'Organisation-specific' : 'Not linked to a guideline'}${f.guidelineName ? ` - ${f.guidelineName}` : ''} | Verification: ${verLabel[f.verification]} | Confidence: ${f.confidence} | Screen: ${a.screens.find((x) => x.fileId === f.screenFileId)?.name ?? '-'} | Status: ${f.status}`, { size: 8.5, color: [100, 116, 139] });
+    if (f.region) { const img = await imgFor(f.screenFileId); if (img) await d.findingCrop(img, f.region, i + 1, SEV_RGB[f.severity]); }
+    else d.p('Applies to the whole screen (no specific area marked).', { size: 8, color: [100, 116, 139] });
     d.p(`What is the issue? ${f.description}`);
     if (f.evidence) d.p(`Evidence: ${f.evidence}`);
     if (f.whyItMatters) d.p(`Why it matters: ${f.whyItMatters}`);
@@ -260,7 +305,7 @@ export async function auditPdf(a: Audit): Promise<Blob> {
     if (f.exampleBefore || f.exampleAfter) d.p(`Illustration - before: ${f.exampleBefore || '-'} / after: ${f.exampleAfter || '-'}`, { size: 8.5 });
     for (const c of f.comments) d.p(`Comment (${c.author}, ${fmtDate(c.at)}): ${c.text}`, { size: 8.5, indent: 12 });
     d.y += 4;
-  });
+  }
   d.footer();
   return d.pdf.output('blob');
 }
