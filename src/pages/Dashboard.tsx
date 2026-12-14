@@ -16,15 +16,16 @@ export default function Dashboard() {
   const resolved = findings.filter((f) => f.status === 'resolved');
   const dist = SEVERITIES.map((sv) => ({ sv, n: findings.filter((f) => f.severity === sv && f.status === 'open').length }));
   const totalOpen = dist.reduce((a, b) => a + b.n, 0);
-  const drafts = [...s.audits.filter((a) => a.status === 'draft').map((a) => ({ kind: 'Audit', name: a.name || 'Untitled audit', to: `/audit/new?draft=${a.id}`, at: a.updatedAt })), ...s.comparisons.filter((c) => c.status === 'draft').map((c) => ({ kind: 'Comparison', name: c.name || 'Untitled comparison', to: `/compare/new?draft=${c.id}`, at: c.updatedAt }))].sort((a, b) => b.at - a.at);
+  const drafts = [...s.audits.filter((a) => a.status === 'draft').map((a) => ({ kind: 'Audit', name: a.name || 'Untitled audit', to: `/audit/new?draft=${a.id}`, at: a.updatedAt })), ...s.comparisons.filter((c) => c.status === 'draft').map((c) => ({ kind: 'Comparison', name: c.name || 'Untitled comparison', to: `/compare/new?draft=${c.id}`, at: c.updatedAt })), ...s.usability.filter((c) => c.status === 'draft').map((c) => ({ kind: 'Usability check', name: c.name || 'Untitled usability check', to: `/usability/new?draft=${c.id}`, at: c.updatedAt }))].sort((a, b) => b.at - a.at);
   const projName = (id: string) => s.projects.find((p) => p.id === id)?.name ?? 'No project';
 
   return (
     <>
-      <PageHeader title={`Welcome back, ${s.settings.displayName}`} description="An overview of your design audits, comparisons and reports." />
+      <PageHeader title={`Welcome back, ${s.settings.displayName}`} description="An overview of your design audits, comparisons, usability checks and reports." />
       <div className="mb-6 flex flex-wrap gap-2">
         <LinkButton to="/audit/new"><Plus className="size-4" aria-hidden />Start New Audit</LinkButton>
         <LinkButton to="/compare/new" variant="violet"><Plus className="size-4" aria-hidden />Start New Comparison</LinkButton>
+        <LinkButton to="/usability/new" variant="teal"><Plus className="size-4" aria-hidden />Start Usability Check</LinkButton>
         <LinkButton to="/guidelines" variant="secondary"><BookOpen className="size-4" aria-hidden />Manage Guidelines</LinkButton>
         <LinkButton to="/reports" variant="secondary"><FileText className="size-4" aria-hidden />View Reports</LinkButton>
       </div>
@@ -37,9 +38,10 @@ export default function Dashboard() {
         </Card>
       )}
 
-      <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-4 xl:grid-cols-7">
         <Stat label="Audits completed" value={done.length} to="/history/audits" />
         <Stat label="Comparisons completed" value={comps.length} to="/history/comparisons" />
+        <Stat label="Usability checks" value={s.usability.filter((u) => u.status !== 'draft').length} to="/usability" />
         <Stat label="Issues identified" value={issues.length} sub="excl. informational" />
         <Stat label="Open critical issues" value={critical.length} tone={critical.length ? 'text-red-700 dark:text-red-400' : undefined} />
         <Stat label="Resolved issues" value={resolved.length} tone="text-green-700 dark:text-green-400" />

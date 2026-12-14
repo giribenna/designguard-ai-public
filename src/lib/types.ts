@@ -47,11 +47,13 @@ export interface Guideline {
   id: string; collectionId: string; name: string; description: string; category: AuditCategory;
   source: 'generic' | 'organisation'; severity: Severity; rationale: string; expected: string;
   enabled: boolean; reference?: string; origin?: string; updatedAt: number;
+  /** The name the user gave the file or text this rule came from (e.g. "WSA DS – Buttons"). Cited on findings. */
+  sourceName?: string;
 }
 
 export interface GuidelineCollection {
   id: string; name: string; description: string; brand: string; createdAt: number; updatedAt: number;
-  documents: { name: string; importedAt: number; ruleCount: number }[];
+  documents: { name: string; importedAt: number; ruleCount: number; fileName?: string; description?: string }[];
 }
 
 export type GuidelineMode = 'generic' | 'organisation' | 'both';
@@ -111,15 +113,53 @@ export interface Comparison {
 }
 
 export interface Report {
-  id: string; kind: 'audit' | 'comparison'; sourceId: string; title: string; createdAt: number; updatedAt: number;
+  id: string; kind: 'audit' | 'comparison' | 'usability'; sourceId: string; title: string; createdAt: number; updatedAt: number;
   blob: Blob; size: number; emails: { to: string[]; at: number; messageId: string }[];
 }
 
 export interface Notification { id: string; title: string; body: string; at: number; read: boolean; link?: string; kind: 'success' | 'error' | 'info' }
 
 export interface Settings {
-  displayName: string; theme: 'light' | 'dark' | 'system'; onboarded: boolean; lastWorkspace: 'audit' | 'compare' | null;
+  displayName: string; theme: 'light' | 'dark' | 'system'; onboarded: boolean; lastWorkspace: 'audit' | 'compare' | 'usability' | null;
   aiConsent: 'ask' | 'always'; defaultMode: GuidelineMode; reportOrg: string; disabledGeneric: string[];
 }
 
-export type EntityName = 'projects' | 'collections' | 'guidelines' | 'audits' | 'comparisons' | 'reports' | 'files';
+export type EntityName = 'projects' | 'collections' | 'guidelines' | 'audits' | 'comparisons' | 'usability' | 'reports' | 'files';
+
+// ---------- Usability check ----------
+
+export type UsabilityCheckId = 'targets' | 'text' | 'hierarchy' | 'clutter' | 'alignment' | 'colour-only';
+/** Nielsen severity rating: 0 no problem, 1 cosmetic, 2 minor, 3 major, 4 catastrophe. */
+export type Rating = 0 | 1 | 2 | 3 | 4;
+
+export interface UsabilityIssue {
+  id: string; screenFileId: string; title: string; description: string; severity: Severity; region: Region | null;
+  /** Rule this issue relates to: a generic check/heuristic id ("usa:…", "nng-…") or an organisation guideline id. */
+  ruleId: string; ruleName: string; source: 'generic' | 'organisation' | 'none';
+  /** Where the rule comes from, shown on the finding: e.g. "WCAG 2.2 SC 2.5.8" or "WSA DS – Buttons". */
+  citation: string;
+  check?: UsabilityCheckId | 'org-measure'; evidence: string; recommendation: string;
+  origin: 'automatic' | 'reviewer'; confidence: 'low' | 'medium' | 'high';
+  status: 'open' | 'resolved' | 'accepted'; comments: Comment[];
+}
+
+export interface HeuristicRating { screenFileId: string; heuristicId: string; rating: Rating | null; note: string }
+export type RuleReviewStatus = 'not-reviewed' | 'pass' | 'issue' | 'na';
+export interface RuleReview { ruleId: string; status: RuleReviewStatus; note: string }
+export type FlowStatus = 'unset' | 'clear' | 'unsure' | 'confusing' | 'blocked';
+export interface FlowStep { screenFileId: string; status: FlowStatus; note: string }
+export interface FiveSecondResult {
+  id: string; screenFileId: string; seconds: number; participant: string;
+  remember: string; purpose: string; firstClick: string; match: 'unset' | 'yes' | 'partly' | 'no'; at: number;
+}
+
+export interface UsabilityReview {
+  id: string; name: string; projectId: string; description: string; task: string;
+  screens: Screen[]; step: number; status: 'draft' | 'running' | 'completed' | 'partial' | 'failed'; error?: string;
+  /** Automatic checks switched on for this review. */
+  checks: UsabilityCheckId[]; walkthrough: boolean; patterns: boolean; collectionIds: string[];
+  results: CheckResult[]; issues: UsabilityIssue[]; ratings: HeuristicRating[]; ruleReviews: RuleReview[];
+  ruleSnapshot: { id: string; name: string; source: 'generic' | 'organisation'; citation: string; measure: string | null }[];
+  flow: FlowStep[]; intents: Record<string, string>; fiveSecond: FiveSecondResult[];
+  createdAt: number; updatedAt: number; completedAt?: number; appVersion?: string;
+}

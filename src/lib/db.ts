@@ -1,24 +1,27 @@
 import { openDB, type IDBPDatabase } from 'idb';
-import type { Audit, Comparison, Guideline, GuidelineCollection, Notification, Project, Report, StoredFile } from './types';
+import type { Audit, Comparison, Guideline, GuidelineCollection, Notification, Project, Report, StoredFile, UsabilityReview } from './types';
 
 export interface SyncItem { key: string; entity: string; entityId: string; op: 'upsert' | 'delete'; at: number; attempts: number; error?: string }
 
 export type Stores = {
   projects: Project; collections: GuidelineCollection; guidelines: Guideline; audits: Audit;
-  comparisons: Comparison; reports: Report; files: StoredFile; notifications: Notification;
+  comparisons: Comparison; usability: UsabilityReview; reports: Report; files: StoredFile; notifications: Notification;
 };
 export type StoreName = keyof Stores;
-export const DATA_STORES: StoreName[] = ['projects', 'collections', 'guidelines', 'audits', 'comparisons', 'reports', 'files', 'notifications'];
+export const DATA_STORES: StoreName[] = ['projects', 'collections', 'guidelines', 'audits', 'comparisons', 'usability', 'reports', 'files', 'notifications'];
 
 let dbp: Promise<IDBPDatabase> | null = null;
 export function db() {
   if (!dbp) {
-    dbp = openDB('designguard', 1, {
+    // v2 adds the "usability" store. Stores are only created when missing, so existing data is kept.
+    dbp = openDB('designguard', 2, {
       upgrade(d) {
-        for (const s of DATA_STORES) d.createObjectStore(s, { keyPath: 'id' });
-        d.createObjectStore('syncQueue', { keyPath: 'key' });
-        d.createObjectStore('kv');
+        for (const s of DATA_STORES) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s, { keyPath: 'id' });
+        if (!d.objectStoreNames.contains('syncQueue')) d.createObjectStore('syncQueue', { keyPath: 'key' });
+        if (!d.objectStoreNames.contains('kv')) d.createObjectStore('kv');
       },
+      // An older copy of the app open in another tab must let go so this one can upgrade.
+      blocking() { dbp?.then((x) => x.close()); location.reload(); },
     });
   }
   return dbp;

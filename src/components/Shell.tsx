@@ -1,4 +1,4 @@
-import { Bell, BookOpen, ClipboardCheck, Columns2, FileText, FolderKanban, History, LayoutDashboard, LifeBuoy, Menu, Monitor, Moon, Search, Settings as SettingsIcon, ShieldCheck, Sun, X, GitCompareArrows } from 'lucide-react';
+import { Bell, BookOpen, ClipboardCheck, Columns2, FileText, FolderKanban, History, LayoutDashboard, LifeBuoy, Menu, Monitor, Moon, Search, Settings as SettingsIcon, ShieldCheck, Sun, X, GitCompareArrows, Gauge } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useOnline } from '../lib/connectivity';
@@ -9,6 +9,7 @@ const NAV = [
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/audit', label: 'Design Audit', icon: ClipboardCheck, ws: 'audit' as const },
   { to: '/compare', label: 'Design Comparison Studio', icon: GitCompareArrows, ws: 'compare' as const },
+  { to: '/usability', label: 'Usability Check', icon: Gauge, ws: 'usability' as const },
   { to: '/projects', label: 'My Projects', icon: FolderKanban },
   { to: '/guidelines', label: 'Guideline Library', icon: BookOpen },
   { to: '/history/audits', label: 'Audit History', icon: History },
@@ -114,6 +115,7 @@ function GlobalSearch() {
       ...s.projects.filter((x) => hit(x.name, x.description)).map((x) => ({ k: 'Project', label: x.name, to: `/projects/${x.id}` })),
       ...s.audits.filter((x) => hit(x.name, x.description)).map((x) => ({ k: 'Audit', label: x.name, to: x.status === 'draft' ? `/audit/new?draft=${x.id}` : `/audit/${x.id}` })),
       ...s.comparisons.filter((x) => hit(x.name, x.description)).map((x) => ({ k: 'Comparison', label: x.name, to: x.status === 'draft' ? `/compare/new?draft=${x.id}` : `/compare/${x.id}` })),
+      ...s.usability.filter((x) => hit(x.name, x.description, x.task)).map((x) => ({ k: 'Usability check', label: x.name, to: x.status === 'draft' ? `/usability/new?draft=${x.id}` : `/usability/${x.id}` })),
       ...allGuidelines(s).filter((x) => hit(x.name, x.description)).slice(0, 8).map((x) => ({ k: x.source === 'generic' ? 'Generic guideline' : 'Org guideline', label: x.name, to: `/guidelines?focus=${encodeURIComponent(x.id)}` })),
       ...s.reports.filter((x) => hit(x.title)).map((x) => ({ k: 'Report', label: x.title, to: '/reports' })),
     ].slice(0, 20);
@@ -165,7 +167,7 @@ function UserMenu() {
 
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const loc = useLocation();
-  const activeWs = loc.pathname.startsWith('/audit') ? 'audit' : loc.pathname.startsWith('/compare') ? 'compare' : null;
+  const activeWs = loc.pathname.startsWith('/audit') ? 'audit' : loc.pathname.startsWith('/compare') ? 'compare' : loc.pathname.startsWith('/usability') ? 'usability' : null;
   return (
     <nav aria-label="Main" className="flex h-full flex-col">
       <Link to="/dashboard" onClick={onNavigate} className="flex items-center gap-2 px-4 py-4">
@@ -178,7 +180,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             <NavLink to={to} onClick={onNavigate} className={({ isActive }) => {
               const act = isActive || (ws && activeWs === ws);
               return cx('flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium',
-                act ? (ws === 'compare' ? 'bg-violet-100 text-violet-900 dark:bg-violet-950 dark:text-violet-100' : ws === 'audit' ? 'bg-blue-100 text-blue-900 dark:bg-blue-950 dark:text-blue-100' : 'bg-slate-200/70 text-slate-900 dark:bg-slate-800 dark:text-white') : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800/60');
+                act ? (ws === 'compare' ? 'bg-violet-100 text-violet-900 dark:bg-violet-950 dark:text-violet-100' : ws === 'usability' ? 'bg-teal-100 text-teal-900 dark:bg-teal-950 dark:text-teal-100' : ws === 'audit' ? 'bg-blue-100 text-blue-900 dark:bg-blue-950 dark:text-blue-100' : 'bg-slate-200/70 text-slate-900 dark:bg-slate-800 dark:text-white') : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800/60');
             }}>
               <Icon className="size-4 shrink-0" aria-hidden />{label}
               {ws && activeWs === ws && <span className="ml-auto text-[10px] font-semibold tracking-wide uppercase opacity-80">Active</span>}
@@ -193,7 +195,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
 export function Shell({ children }: { children?: ReactNode }) {
   const [drawer, setDrawer] = useState(false);
   const loc = useLocation();
-  const ws = loc.pathname.startsWith('/audit') ? 'audit' : loc.pathname.startsWith('/compare') ? 'compare' : null;
+  const ws = loc.pathname.startsWith('/audit') ? 'audit' : loc.pathname.startsWith('/compare') ? 'compare' : loc.pathname.startsWith('/usability') ? 'usability' : null;
   useEffect(() => { if (ws) updateSettings({ lastWorkspace: ws }); }, [ws]);
   useEffect(() => { setDrawer(false); document.getElementById('main')?.focus({ preventScroll: true }); window.scrollTo(0, 0); }, [loc.pathname]);
   return (
@@ -211,7 +213,7 @@ export function Shell({ children }: { children?: ReactNode }) {
       )}
       <header className="sticky top-0 z-30 flex items-center gap-3 border-b border-slate-200 bg-white/90 px-4 py-2.5 backdrop-blur dark:border-slate-800 dark:bg-slate-900/90">
         <button type="button" className="rounded p-1.5 hover:bg-slate-100 lg:hidden dark:hover:bg-slate-800" onClick={() => setDrawer(true)} aria-label="Open navigation"><Menu className="size-5" /></button>
-        {ws && <span className={cx('hidden rounded-full px-2.5 py-1 text-xs font-semibold md:inline-block', ws === 'audit' ? 'bg-blue-100 text-blue-900 dark:bg-blue-950 dark:text-blue-200' : 'bg-violet-100 text-violet-900 dark:bg-violet-950 dark:text-violet-200')}>{ws === 'audit' ? 'Design Audit workspace' : 'Design Comparison Studio'}</span>}
+        {ws && <span className={cx('hidden rounded-full px-2.5 py-1 text-xs font-semibold md:inline-block', ws === 'audit' ? 'bg-blue-100 text-blue-900 dark:bg-blue-950 dark:text-blue-200' : ws === 'usability' ? 'bg-teal-100 text-teal-900 dark:bg-teal-950 dark:text-teal-200' : 'bg-violet-100 text-violet-900 dark:bg-violet-950 dark:text-violet-200')}>{ws === 'audit' ? 'Design Audit workspace' : ws === 'usability' ? 'Usability Check workspace' : 'Design Comparison Studio'}</span>}
         <div className="flex flex-1 justify-center"><GlobalSearch /></div>
         <div className="flex items-center gap-1.5">
           <ConnectivityIndicator compact />

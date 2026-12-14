@@ -1,7 +1,7 @@
 import { Download, Share2 } from 'lucide-react';
 import { useState } from 'react';
 import { createReport } from '../lib/pdf';
-import type { Audit, Comparison, Report } from '../lib/types';
+import type { Audit, Comparison, Report, UsabilityReview } from '../lib/types';
 import { download, slug } from '../lib/util';
 import { Alert, Button } from './ui';
 
@@ -15,7 +15,7 @@ export async function shareReport(r: Report): Promise<string> {
   catch (e) { return (e as Error).name === 'AbortError' ? '' : `Sharing failed: ${(e as Error).message}. Download the PDF and attach it instead.`; }
 }
 
-export function ReportActions({ kind, source }: { kind: 'audit' | 'comparison'; source: Audit | Comparison }) {
+export function ReportActions({ kind, source }: { kind: 'audit' | 'comparison' | 'usability'; source: Audit | Comparison | UsabilityReview }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   async function make() {
