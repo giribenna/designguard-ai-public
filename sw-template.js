@@ -3,11 +3,26 @@ const CACHE = '__VERSION__';
 const FILES = __FILES__;
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new URL(f, self.registration.scope).href))));
+  // Take over straight away. Older versions of the app never asked a new worker to take over,
+  // so without this a new release waited until every tab and installed-app window was closed.
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new URL(f, self.registration.scope).href))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('designguard-') && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  const done = (async () => {
+    const old = (await caches.keys()).filter((k) => k.startsWith('designguard-') && k !== CACHE);
+    await Promise.all(old.map((k) => caches.delete(k)));
+    await self.clients.claim();
+    return old.length > 0;
+  })();
+  e.waitUntil(done);
+  // If this replaced an older version, reload open windows so they show the new app now. This runs after
+  // activation finishes (the reload needs this worker to be active). Newer pages also reload themselves.
+  done.then(async (replaced) => {
+    if (!replaced) return;
+    const wins = await self.clients.matchAll({ type: 'window' });
+    await Promise.all(wins.map((w) => w.navigate(w.url).catch(() => undefined)));
+  }).catch(() => undefined);
 });
 
 self.addEventListener('message', (e) => { if (e.data === 'skip-waiting') self.skipWaiting(); });
