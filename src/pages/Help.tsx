@@ -21,7 +21,7 @@ export default function Help() {
   useEffect(() => { if (hash) document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' }); }, [hash]);
   return (
     <div className="max-w-4xl">
-      <PageHeader title="Help Centre" description="How DesignGuard works, what it measures, and how your data is stored." />
+      <PageHeader title="Help Centre" description={`How DesignGuard works, what it measures, and how your data is stored. You are using version ${__APP_VERSION__}.`} />
       <div className="space-y-6">
         <Card title="Getting started">
           <ol className="list-decimal space-y-2 pl-5 text-sm">
