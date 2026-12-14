@@ -20,7 +20,10 @@ function offlineServiceWorker(): Plugin {
   };
 }
 
+const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as { version: string };
+
 export default defineConfig({
+  define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   // Relative paths, so the build works from any folder (for example a GitHub Pages project URL).
   base: './',
   plugins: [react(), tailwindcss(), offlineServiceWorker()],

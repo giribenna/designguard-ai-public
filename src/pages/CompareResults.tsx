@@ -35,6 +35,8 @@ export default function CompareResults() {
   if (c.status === 'draft') { nav(`/compare/new?draft=${c.id}`, { replace: true }); return null; }
   const pair = c.pairs[Math.min(pairIdx, c.pairs.length - 1)];
   const ai = c.findings;
+  // Measured changes from before v1.2 have no before/now text even though the screens were comparable.
+  const outdated = c.findings.some((f) => f.origin === 'pixel-diff' && f.regionBefore && !f.beforeState && !f.afterState && c.pairs.find((p) => p.id === f.pairId)?.diff?.comparable !== false);
   const n = (k: Classification) => ai.filter((f) => f.classification === k).length;
   const save = (p: Partial<Comparison>) => { const cur = getState().comparisons.find((x) => x.id === c.id)!; return saveComparison({ ...cur, ...p }); };
   const updFinding = (fid: string, p: Partial<CompareFinding>) => { const cur = getState().comparisons.find((x) => x.id === c.id)!; saveComparison({ ...cur, findings: cur.findings.map((f) => (f.id === fid ? { ...f, ...p } : f)) }); };
@@ -54,6 +56,10 @@ export default function CompareResults() {
           <Button variant="ghost" className="text-red-700 dark:text-red-400" onClick={async () => { if (confirm(`Delete comparison “${c.name}”? Its screens are removed from this device unless used elsewhere.`)) { await deleteComparison(c.id); nav('/history/comparisons'); } }}><Trash2 className="size-4" aria-hidden />Delete</Button>
         </>} />
       {progress && <Card className="mb-6" title="Comparing screens"><ProgressSteps steps={progress} /></Card>}
+      {!progress && outdated && <Alert kind="warning" className="mb-6" title="Made with an older version of DesignGuard">
+        <p>These changes were detected before “what it was before / what it is now” descriptions were added, so they show only “Changed area”. Re-run the comparison to get before and now descriptions and thumbnails for every change. Callouts you drew yourself are kept.</p>
+        <Button size="sm" variant="violet" className="mt-2" onClick={rerun}><RotateCcw className="size-3" aria-hidden />Re-run comparison now</Button>
+      </Alert>}
       {c.status === 'partial' && !progress && c.aiError && <Alert kind="warning" className="mb-6" title="Some pairs could not be compared">{c.aiError}</Alert>}
       {!progress && n('requires-review') > 0 && <Alert kind="info" className="mb-6" title={`${n('requires-review')} change(s) to classify`}>Open each change below or in the Callouts view, give it a title and before/after text, and set its classification. Classifications are your judgement and appear in the report.</Alert>}
 
