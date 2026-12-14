@@ -1,7 +1,7 @@
-import { CheckCircle2, ChevronDown, ChevronRight, Pipette, Plus, RefreshCw, Trash2, XCircle } from 'lucide-react';
+import { CheckCircle2, ChevronDown, ChevronRight, Maximize2, Pipette, Plus, RefreshCw, Trash2, XCircle } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ScreenImage } from '../components/media';
+import { ScreenImage, ScreenViewer } from '../components/media';
 import { ReportActions } from '../components/ShareReport';
 import { Alert, Badge, Button, Card, EmptyState, Field, Modal, PageHeader, SeverityBadge, Stat, VerificationBadge, sevLabel } from '../components/ui';
 import { COVERAGE, runAudit, type CoverageStatus } from '../lib/auditEngine';
@@ -26,6 +26,7 @@ export default function AuditResults() {
   const [f, setF] = useState({ q: '', sev: '', cat: '', src: '', status: 'open-all', ver: '', sort: 'severity' });
   const [inspector, setInspector] = useState(false);
   const [rerun, setRerun] = useState(false);
+  const [maxi, setMaxi] = useState(false);
 
   const findings = useMemo(() => {
     if (!a) return [];
@@ -41,7 +42,16 @@ export default function AuditResults() {
   if (a.status === 'draft') { nav(`/audit/new?draft=${a.id}`, { replace: true }); return null; }
 
   const screen = a.screens[screenIdx];
+  // Same numbers as the PDF report: position in the severity-ordered list of all findings.
+  const nums = new Map([...a.findings].sort((x, y) => SEVERITIES.indexOf(x.severity) - SEVERITIES.indexOf(y.severity)).map((x, i) => [x.id, i + 1]));
   const markers = a.findings.filter((x) => x.screenFileId === screen?.fileId && x.region && findings.includes(x));
+  const markerList = markers.map((m) => ({ id: m.id, region: m.region!, label: m.title, active: m.id === selected, num: nums.get(m.id) }));
+  const sel = a.findings.find((x) => x.id === selected && x.screenFileId === screen?.fileId);
+  const screenTabs = a.screens.length > 1 && (
+    <div className="flex flex-wrap gap-1" role="tablist" aria-label="Screens">
+      {a.screens.map((s, i) => <button key={s.fileId} role="tab" type="button" aria-selected={i === screenIdx} onClick={() => setScreenIdx(i)} className={cx('max-w-48 truncate rounded px-2 py-1 text-xs font-medium', i === screenIdx ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900' : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800')}>{s.name} ({a.findings.filter((x) => x.screenFileId === s.fileId).length})</button>)}
+    </div>
+  );
   const select = (fid: string) => { setSelected(fid); const fd = a.findings.find((x) => x.id === fid); const i = a.screens.findIndex((s) => s.fileId === fd?.screenFileId); if (i >= 0) setScreenIdx(i); };
   const updFinding = (fid: string, p: Partial<Finding>) => { const cur = getState().audits.find((x) => x.id === a.id)!; saveAudit({ ...cur, findings: cur.findings.map((x) => (x.id === fid ? { ...x, ...p } : x)) }); };
   const count = (sv: string) => a.findings.filter((x) => x.severity === sv).length;
@@ -75,14 +85,10 @@ export default function AuditResults() {
 
       <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
         <div className="xl:sticky xl:top-20 xl:self-start">
-          <Card title="Screens" bodyClass="p-3">
-            {a.screens.length > 1 && (
-              <div className="mb-3 flex flex-wrap gap-1" role="tablist" aria-label="Screens">
-                {a.screens.map((s, i) => <button key={s.fileId} role="tab" type="button" aria-selected={i === screenIdx} onClick={() => setScreenIdx(i)} className={cx('max-w-48 truncate rounded px-2 py-1 text-xs font-medium', i === screenIdx ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900' : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800')}>{s.name} ({a.findings.filter((x) => x.screenFileId === s.fileId).length})</button>)}
-              </div>
-            )}
-            {screen ? <div className="max-h-[70vh] overflow-auto rounded border border-slate-200 dark:border-slate-800"><ScreenImage fileId={screen.fileId} alt={`Screen: ${screen.name}`} markers={markers.map((m) => ({ id: m.id, region: m.region!, label: m.title, active: m.id === selected }))} onMarker={(mid) => { select(mid); document.getElementById(`f-${mid}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }} /></div> : <p className="muted text-sm">No screens.</p>}
-            <p className="muted mt-2 text-xs">Numbered boxes mark findings with a location. Select a box or a finding to highlight it. Findings you log from the checklist apply to the whole screen.</p>
+          <Card title="Screens" bodyClass="p-3" actions={screen && <Button size="sm" variant="secondary" onClick={() => setMaxi(true)} aria-label="Maximise screen" title="Open the screen in a large, zoomable view"><Maximize2 className="size-3.5" aria-hidden />Maximise</Button>}>
+            {screenTabs && <div className="mb-3">{screenTabs}</div>}
+            {screen ? <div className="max-h-[70vh] overflow-auto rounded border border-slate-200 p-3 dark:border-slate-800"><ScreenImage fileId={screen.fileId} alt={`Screen: ${screen.name}`} markers={markerList} onMarker={(mid) => { select(mid); document.getElementById(`f-${mid}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }} /></div> : <p className="muted text-sm">No screens.</p>}
+            <p className="muted mt-2 text-xs">Numbered boxes mark findings with a location. Select a box or a finding to highlight it. Use Maximise for a larger, zoomable view. Findings you log from the checklist apply to the whole screen.</p>
           </Card>
         </div>
 
@@ -98,7 +104,7 @@ export default function AuditResults() {
               <Sel id="fso" label="Sort by" value={f.sort} onChange={(sort) => setF({ ...f, sort })} opts={[['severity', 'Sort: severity'], ['category', 'Sort: category'], ['screen', 'Sort: screen'], ['title', 'Sort: title']]} />
             </div>
             {findings.length === 0 ? <p className="muted py-8 text-center text-sm">{a.findings.length ? 'No findings match these filters.' : 'No findings yet. Work through the guideline checklist below, or measure text with the contrast inspector.'}</p> : (
-              <ul className="space-y-2">{findings.map((x) => <FindingItem key={x.id} f={x} a={a} active={selected === x.id} onSelect={() => select(x.id)} onUpdate={(p) => updFinding(x.id, p)} />)}</ul>
+              <ul className="space-y-2">{findings.map((x) => <FindingItem key={x.id} n={nums.get(x.id)} f={x} a={a} active={selected === x.id} onSelect={() => select(x.id)} onUpdate={(p) => updFinding(x.id, p)} />)}</ul>
             )}
           </Card>
         </div>
@@ -114,6 +120,17 @@ export default function AuditResults() {
         </Card>
         <Checklist audit={a} />
       </div>
+      {screen && <ScreenViewer open={maxi} onClose={() => setMaxi(false)} fileId={screen.fileId} title={screen.name} markers={markerList} toolbar={screenTabs} onMarker={select}
+        footer={sel ? (
+          <div className="flex flex-wrap items-start gap-3">
+            <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-yellow-600 text-xs font-bold text-white">{nums.get(sel.id)}</span>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5"><SeverityBadge s={sel.severity} /><span className="font-medium">{sel.title}</span></div>
+              <p className="mt-0.5 line-clamp-2 text-sm text-slate-700 dark:text-slate-300">{sel.recommendation || sel.description}</p>
+            </div>
+            <Button size="sm" variant="secondary" onClick={() => { setMaxi(false); setTimeout(() => document.getElementById(`f-${sel.id}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50); }}>Show full finding</Button>
+          </div>
+        ) : markerList.length ? <p className="muted text-sm">Select a numbered box to see its finding here.</p> : undefined} />}
       <ContrastInspector open={inspector} onClose={() => setInspector(false)} audit={a} initial={screenIdx} />
     </>
   );
@@ -189,7 +206,7 @@ function Sel({ id, label, value, onChange, opts }: { id: string; label: string; 
   return <div><label htmlFor={id} className="sr-only">{label}</label><select id={id} className="input py-1.5 text-xs" value={value} onChange={(e) => onChange(e.target.value)}>{opts.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></div>;
 }
 
-function FindingItem({ f, a, active, onSelect, onUpdate }: { f: Finding; a: Audit; active: boolean; onSelect: () => void; onUpdate: (p: Partial<Finding>) => void }) {
+function FindingItem({ f, n, a, active, onSelect, onUpdate }: { f: Finding; n?: number; a: Audit; active: boolean; onSelect: () => void; onUpdate: (p: Partial<Finding>) => void }) {
   const [open, setOpen] = useState(false);
   const [comment, setComment] = useState('');
   const name = useStore((s) => s.settings.displayName);
@@ -201,7 +218,7 @@ function FindingItem({ f, a, active, onSelect, onUpdate }: { f: Finding; a: Audi
         {open ? <ChevronDown className="mt-0.5 size-4 shrink-0" aria-hidden /> : <ChevronRight className="mt-0.5 size-4 shrink-0" aria-hidden />}
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5"><SeverityBadge s={f.severity} /><VerificationBadge v={f.verification} /><Badge>{sourceLabel[f.source]}</Badge>{f.status !== 'open' && <Badge className="bg-green-100 text-green-800 ring-green-300 dark:bg-green-950 dark:text-green-200 dark:ring-green-800">{f.status === 'resolved' ? 'Resolved' : 'Accepted'}</Badge>}</div>
-          <div className="mt-1 font-medium">{f.title}</div>
+          <div className="mt-1 font-medium">{n != null && <span className="muted mr-1 tabular-nums">{n}.</span>}{f.title}</div>
           <div className="muted mt-0.5 text-xs">{catLabel(f.category)} · {screen?.name}{f.guidelineName ? ` · ${f.guidelineName}` : ''}</div>
           {!open && <p className="mt-1 line-clamp-2 text-sm text-slate-700 dark:text-slate-300">{f.recommendation || f.description}</p>}
         </div>
