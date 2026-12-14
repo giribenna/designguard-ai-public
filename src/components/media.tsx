@@ -1,5 +1,5 @@
-import { ImageOff, Trash2, Upload } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ImageOff, Minus, Plus, Trash2, Upload, X } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ACCEPT_DESIGNS, fileUrl, importDesignFiles, loadImage } from '../lib/files';
 import { cropCanvas } from '../lib/pixels';
 import { padRegion } from '../lib/regionDescribe';
@@ -19,7 +19,7 @@ export function Thumb({ fileId, alt, className }: { fileId: string; alt: string;
   return <div className={cx('checker overflow-hidden', className)}>{u && <img src={u} alt={alt} className="h-full w-full object-contain object-top" />}</div>;
 }
 
-export interface Marker { id: string; region: Region; label: string; tone?: string; active?: boolean }
+export interface Marker { id: string; region: Region; label: string; tone?: string; active?: boolean; /** Number shown on the badge (defaults to its position in the list). */ num?: number }
 
 /** Screen image with optional region markers (normalised coordinates). */
 export function ScreenImage({ fileId, alt, markers = [], onMarker, onClickImage, children, className, imgClass }: {
@@ -35,14 +35,132 @@ export function ScreenImage({ fileId, alt, markers = [], onMarker, onClickImage,
       {u ? <img src={u} alt={alt} draggable={false} className={cx('block w-full select-none', onClickImage && 'cursor-crosshair', imgClass)}
         onClick={(e) => { if (!onClickImage) return; const r = e.currentTarget.getBoundingClientRect(); onClickImage((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); }} /> : <div className="checker h-64 animate-pulse" />}
       {markers.map((m, i) => (
-        <button key={m.id} type="button" ref={m.active ? activeRef : undefined} onClick={() => onMarker?.(m.id)} aria-label={`Marker ${i + 1}: ${m.label}`} title={m.label}
+        <button key={m.id} type="button" ref={m.active ? activeRef : undefined} onClick={() => onMarker?.(m.id)} aria-label={`Marker ${m.num ?? i + 1}: ${m.label}`} title={m.label}
           className={cx('absolute rounded-sm border-2 transition-shadow', m.tone ?? 'border-orange-500', m.active ? 'z-10 bg-yellow-300/25 shadow-[0_0_0_4px_rgba(250,204,21,0.6)]' : 'bg-transparent hover:bg-white/10')}
           style={{ left: `${m.region.x * 100}%`, top: `${m.region.y * 100}%`, width: `${Math.max(1.5, m.region.w * 100)}%`, height: `${Math.max(1.5, m.region.h * 100)}%` }}>
-          <span className={cx('absolute -top-2.5 -left-2.5 flex size-5 items-center justify-center rounded-full text-[10px] font-bold text-white', m.active ? 'bg-yellow-600' : 'bg-slate-900')}>{i + 1}</span>
+          <span className={cx('absolute -top-2.5 -left-2.5 flex size-5 items-center justify-center rounded-full text-[10px] font-bold text-white', m.active ? 'bg-yellow-600' : 'bg-slate-900')}>{m.num ?? i + 1}</span>
         </button>
       ))}
       {children}
     </div>
+  );
+}
+
+const ZOOM_MIN = 0.25, ZOOM_MAX = 8;
+
+/**
+ * Full-window viewer for a screen: zoom (buttons, keys + / - / 0, Ctrl or pinch + scroll), pan (drag or scroll),
+ * clickable markers. Esc or the close button closes it.
+ */
+export function ScreenViewer({ open, onClose, fileId, title, markers = [], onMarker, toolbar, footer }: {
+  open: boolean; onClose: () => void; fileId: string; title: string; markers?: Marker[]; onMarker?: (id: string) => void; toolbar?: ReactNode; footer?: ReactNode;
+}) {
+  const dlg = useRef<HTMLDialogElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const u = useFileUrl(open ? fileId : undefined);
+  const [nat, setNat] = useState<{ w: number; h: number } | null>(null);
+  const [view, setView] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+  const [zoom, setZoom] = useState(1); // 1 = whole screen fits the window
+  const anchor = useRef<{ fx: number; fy: number; px: number; py: number } | null>(null);
+  const drag = useRef<{ x: number; y: number; sl: number; st: number; moved: boolean } | null>(null);
+
+  useEffect(() => { const d = dlg.current; if (!d) return; if (open && !d.open) d.showModal(); else if (!open && d.open) d.close(); }, [open]);
+  useEffect(() => { setZoom(1); }, [fileId, open]);
+  useEffect(() => {
+    setNat(null);
+    if (!u) return;
+    const img = new Image(); img.onload = () => setNat({ w: img.naturalWidth, h: img.naturalHeight }); img.src = u;
+  }, [u]);
+  useEffect(() => {
+    const el = box.current; if (!el || !open) return;
+    const ro = new ResizeObserver(() => setView({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el); return () => ro.disconnect();
+  }, [open]);
+
+  const PAD = 24;
+  const fit = nat && view.w ? Math.min((view.w - 2 * PAD) / nat.w, (view.h - 2 * PAD) / nat.h) : 0;
+  const width = nat ? nat.w * fit * zoom : 0;
+  const actual = nat && fit ? 1 / fit : 1; // zoom value that shows the screen at 100% (1 image pixel = 1 screen pixel)
+
+  /** Changes zoom keeping the point under (px, py) — relative to the viewport — in place. */
+  const zoomTo = useCallback((z: number, px?: number, py?: number) => {
+    const el = box.current; if (!el) return;
+    const nz = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
+    const cxp = px ?? el.clientWidth / 2, cyp = py ?? el.clientHeight / 2;
+    const content = el.firstElementChild as HTMLElement | null;
+    if (content) {
+      const r = content.getBoundingClientRect(), b = el.getBoundingClientRect();
+      anchor.current = { fx: (b.left + cxp - r.left) / r.width, fy: (b.top + cyp - r.top) / r.height, px: cxp, py: cyp };
+    }
+    setZoom(nz);
+  }, []);
+  useLayoutEffect(() => {
+    const el = box.current, a = anchor.current; anchor.current = null;
+    if (!el || !a) return;
+    const content = el.firstElementChild as HTMLElement | null; if (!content) return;
+    el.scrollLeft = content.offsetLeft + a.fx * content.offsetWidth - a.px;
+    el.scrollTop = content.offsetTop + a.fy * content.offsetHeight - a.py;
+  }, [zoom]);
+
+  useEffect(() => {
+    const el = box.current; if (!el || !open) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return; // plain scrolling pans
+      e.preventDefault();
+      const b = el.getBoundingClientRect();
+      setZoom((z) => {
+        const nz = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z * Math.exp(-e.deltaY * 0.01)));
+        const content = el.firstElementChild as HTMLElement | null;
+        if (content) { const r = content.getBoundingClientRect(); anchor.current = { fx: (e.clientX - r.left) / r.width, fy: (e.clientY - r.top) / r.height, px: e.clientX - b.left, py: e.clientY - b.top }; }
+        return nz;
+      });
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [open]);
+
+  const onKey = (e: React.KeyboardEvent) => {
+    if ((e.target as HTMLElement).closest('input,textarea,select')) return;
+    if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomTo(zoom * 1.25); }
+    else if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomTo(zoom / 1.25); }
+    else if (e.key === '0') { e.preventDefault(); zoomTo(1); }
+    else if (e.key === '1') { e.preventDefault(); zoomTo(actual); }
+  };
+  const btn = 'inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 focus-visible:outline-2 disabled:opacity-40 dark:text-slate-200 dark:hover:bg-slate-800';
+
+  return (
+    <dialog ref={dlg} aria-label={`${title} — enlarged view`} onKeyDown={onKey} onClose={onClose} onCancel={(e) => { e.preventDefault(); onClose(); }}
+      className="m-0 h-dvh max-h-none w-screen max-w-none bg-white p-0 text-slate-900 backdrop:bg-slate-950/70 dark:bg-slate-950 dark:text-slate-100">
+      {open && (
+        <div className="flex h-full flex-col">
+          <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-3 py-2 dark:border-slate-800">
+            <h2 className="mr-2 truncate font-semibold">{title}</h2>
+            {toolbar}
+            <div className="ml-auto flex items-center gap-0.5" role="group" aria-label="Zoom">
+              <button type="button" className={btn} onClick={() => zoomTo(zoom / 1.25)} disabled={zoom <= ZOOM_MIN} aria-label="Zoom out" title="Zoom out (-)"><Minus className="size-4" /></button>
+              <span className="w-14 text-center text-sm tabular-nums" aria-live="polite">{Math.round(zoom * fit * 100)}%</span>
+              <button type="button" className={btn} onClick={() => zoomTo(zoom * 1.25)} disabled={zoom >= ZOOM_MAX} aria-label="Zoom in" title="Zoom in (+)"><Plus className="size-4" /></button>
+              <button type="button" className={btn} onClick={() => zoomTo(1)} title="Fit to window (0)">Fit</button>
+              <button type="button" className={btn} onClick={() => zoomTo(actual)} title="Actual size (1)">100%</button>
+              <button type="button" className={cx(btn, 'ml-2')} onClick={onClose} aria-label="Close enlarged view" title="Close (Esc)"><X className="size-5" /></button>
+            </div>
+          </div>
+          <div ref={box} className={'checker relative flex min-h-0 flex-1 cursor-grab overflow-auto active:cursor-grabbing'}
+            onPointerDown={(e) => { if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return; const el = box.current!; drag.current = { x: e.clientX, y: e.clientY, sl: el.scrollLeft, st: el.scrollTop, moved: false }; el.setPointerCapture(e.pointerId); }}
+            onPointerMove={(e) => { const d = drag.current; if (!d) return; const el = box.current!; el.scrollLeft = d.sl - (e.clientX - d.x); el.scrollTop = d.st - (e.clientY - d.y); d.moved = true; }}
+            onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}
+            onDoubleClick={(e) => { if ((e.target as HTMLElement).closest('button')) return; const b = box.current!.getBoundingClientRect(); zoomTo(zoom < 1.9 ? zoom * 2 : 1, e.clientX - b.left, e.clientY - b.top); }}>
+            {u === null ? <p className="muted m-auto text-sm">Image not available on this device</p> : !nat || !fit ? <p className="muted m-auto text-sm">Loading…</p> : (
+              <div className="m-auto shrink-0" style={{ width, padding: PAD, boxSizing: 'content-box' }}>
+                <ScreenImage fileId={fileId} alt={title} markers={markers} onMarker={onMarker} />
+              </div>
+            )}
+          </div>
+          {footer && <div className="border-t border-slate-200 px-4 py-3 dark:border-slate-800">{footer}</div>}
+          <p className="muted border-t border-slate-200 px-4 py-1.5 text-xs dark:border-slate-800">Drag or scroll to move around · Ctrl/⌘ + scroll or pinch to zoom · double-click to zoom in · Esc to close</p>
+        </div>
+      )}
+    </dialog>
   );
 }
 
