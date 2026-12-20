@@ -45,6 +45,10 @@ Your work is saved in that browser on that computer. To share results, download 
 
 ---
 
+## Like it?
+
+DesignGuard is free and made for fun. If it saved you some time, you can [buy me a coffee ☕](https://giribenna.github.io/designguard-ai-public/#/dashboard) from the link at the bottom of the app's sidebar (UPI: `giribenna1@axl`).
+
 ## Publish on GitHub Pages (one time)
 
 1. Push this project to a GitHub repository.

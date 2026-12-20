@@ -12,7 +12,7 @@ function offlineServiceWorker(): Plugin {
     name: 'offline-service-worker',
     apply: 'build',
     generateBundle(_, bundle) {
-      const files = ['./', 'index.html', 'manifest.webmanifest', 'favicon.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', ...Object.keys(bundle)];
+      const files = ['./', 'index.html', 'manifest.webmanifest', 'favicon.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'coffee.js', ...Object.keys(bundle)];
       const version = `designguard-${Date.now().toString(36)}`;
       const source = readFileSync('sw-template.js', 'utf8').replace('__VERSION__', version).replace('__FILES__', JSON.stringify(files));
       this.emitFile({ type: 'asset', fileName: 'sw.js', source });

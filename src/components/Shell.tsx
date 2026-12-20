@@ -1,4 +1,4 @@
-import { Bell, BookOpen, ClipboardCheck, Columns2, FileText, FolderKanban, History, LayoutDashboard, LifeBuoy, Menu, Monitor, Moon, Search, Settings as SettingsIcon, ShieldCheck, Sun, X, GitCompareArrows, Gauge } from 'lucide-react';
+import { Bell, BookOpen, Coffee, ClipboardCheck, Columns2, FileText, FolderKanban, History, LayoutDashboard, LifeBuoy, Menu, Monitor, Moon, Search, Settings as SettingsIcon, ShieldCheck, Sun, X, GitCompareArrows, Gauge } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useOnline } from '../lib/connectivity';
@@ -188,6 +188,12 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           </li>
         ))}
       </ul>
+      <div className="border-t border-slate-200 px-4 py-3 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+        <p>Made this for fun.</p>
+        <button type="button" onClick={() => { onNavigate?.(); window.CoffeeNudge?.open(); }} className="mt-1 inline-flex items-center gap-1.5 rounded font-semibold text-slate-700 underline decoration-slate-300 underline-offset-4 hover:decoration-current dark:text-slate-200 dark:decoration-slate-600">
+          <Coffee className="size-3.5" aria-hidden />Buy me a coffee
+        </button>
+      </div>
     </nav>
   );
 }
